@@ -286,6 +286,19 @@ async fn connect(
         "certificate_not_after".into(),
         cert.validity().not_after.to_string(),
     );
+    match cert
+        .validity()
+        .not_after
+        .to_datetime()
+        .format(&time::format_description::well_known::Rfc3339)
+    {
+        Ok(value) => {
+            evidence.insert("certificate_not_after_rfc3339".into(), value);
+        }
+        Err(err) => {
+            evidence.insert("certificate_not_after_format_error".into(), err.to_string());
+        }
+    }
     let public_key_oid = cert.public_key().algorithm.algorithm.to_id_string();
     let signature_oid = cert.signature_algorithm.algorithm.to_id_string();
     let public_key_risk = quantum_risk(&public_key_oid);

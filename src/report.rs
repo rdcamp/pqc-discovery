@@ -32,8 +32,8 @@ pub(crate) enum Priority {
 #[derive(Serialize)]
 pub(crate) struct Report {
     schema_version: u8,
-    limitations: Vec<&'static str>,
-    findings: Vec<Finding>,
+    pub(crate) limitations: Vec<&'static str>,
+    pub(crate) findings: Vec<Finding>,
 }
 
 impl Finding {

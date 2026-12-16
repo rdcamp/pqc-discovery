@@ -1,3 +1,4 @@
+mod cbom;
 mod inventory;
 mod report;
 mod ssh;
@@ -44,6 +45,7 @@ struct Args {
 enum Format {
     Text,
     Json,
+    Cbom,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -155,6 +157,11 @@ async fn main() -> Result<()> {
             writeln!(output)?;
         }
         Format::Text => report.write_text(&mut output)?,
+        Format::Cbom => {
+            let cbom = cbom::from_report(&report)?;
+            serde_json::to_writer_pretty(&mut output, &cbom).context("write CycloneDX CBOM")?;
+            writeln!(output)?;
+        }
     }
     Ok(())
 }

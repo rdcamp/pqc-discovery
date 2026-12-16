@@ -32,6 +32,7 @@ IP ranges. TLS uses the supplied hostname for SNI. Use bracketed IPv6 addresses.
 ```bash
 ./target/release/pqc-discovery --tls example.com:443 --ssh example.com:22 --local
 ./target/release/pqc-discovery --tls example.com:443 --format json > report.json
+./target/release/pqc-discovery --tls example.com:443 --format cbom > cbom.json
 ./target/release/pqc-discovery --tls internal.example:443 --ca-file company-ca.pem
 ./target/release/pqc-discovery --ssh '[::1]:22' --timeout 10 --delay-ms 500
 ```
@@ -41,6 +42,18 @@ sequential, with a default 250 ms delay between connection attempts. Each TLS
 endpoint receives a normal handshake and a separate X25519MLKEM768-only
 handshake. SSH receives an identification exchange and key-exchange proposal;
 the scanner does not log in.
+
+Use `--format cbom` to export a CycloneDX 1.7 JSON CBOM. It contains observed
+TLS and SSH protocols, available algorithm and TLS leaf-certificate metadata,
+and locally detected executable versions. SSH algorithms are advertisements,
+not proven negotiations. The CBOM preserves scan findings, errors, and limitations
+in `pqc-discovery` properties; separate probes may produce separate components
+for the same endpoint.
+
+This is a partial, point-in-time inventory, not evidence that undiscovered assets
+are absent. The scanner does not inventory private keys, secrets, tokens,
+code-signing or device certificates, IPsec, or libraries used by applications.
+It does not include private key material in the CBOM.
 
 Run `./target/release/pqc-discovery --help` for all options. On Linux and Windows, copy the binary
 to the host and use `--local` to inspect that machine. Local inventory reads the
