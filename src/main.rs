@@ -1,7 +1,9 @@
 mod cbom;
 mod inventory;
+mod mcp;
 mod report;
 mod ssh;
+mod targets;
 mod tls;
 
 use std::io::{self, Write};
@@ -18,17 +20,29 @@ use report::{Finding, Report};
 #[derive(Parser)]
 #[command(version, about)]
 struct Args {
+    /// Serve TLS and SSH scan tools over MCP using standard input and output.
+    #[arg(long, conflicts_with_all = ["tls", "ssh", "targets", "nmap_xml", "max_targets", "local", "ca_file", "timeout", "delay_ms", "format", "fail_on"])]
+    mcp: bool,
     /// TLS endpoints, as hostname:port or [IPv6]:port. Repeat for multiple targets.
     #[arg(long, value_name = "HOST:PORT")]
-    tls: Vec<Endpoint>,
+    tls: Vec<String>,
     /// SSH endpoints, as hostname:port or [IPv6]:port. Repeat for multiple targets.
     #[arg(long, value_name = "HOST:PORT")]
-    ssh: Vec<Endpoint>,
+    ssh: Vec<String>,
+    /// Read lines of `tls HOST:PORT` or `ssh HOST:PORT`; use - for stdin.
+    #[arg(long, value_name = "FILE")]
+    targets: Vec<PathBuf>,
+    /// Import open TCP SSH and TLS services from Nmap XML; use - for stdin.
+    #[arg(long, value_name = "FILE")]
+    nmap_xml: Vec<PathBuf>,
+    /// Maximum number of unique protocol/host/port targets after expansion.
+    #[arg(long, default_value_t = 256, value_parser = clap::value_parser!(u64).range(1..=65_536))]
+    max_targets: u64,
     /// Inspect tools and SSH server configuration on this machine.
     #[arg(long)]
     local: bool,
     /// Use only certificates in this PEM file as TLS trust anchors.
-    #[arg(long, value_name = "PEM_FILE", requires = "tls")]
+    #[arg(long, value_name = "PEM_FILE")]
     ca_file: Option<PathBuf>,
     /// Timeout in seconds for each individual operation.
     #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..=300))]
@@ -39,6 +53,14 @@ struct Args {
     /// Report format.
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
+    /// Exit with code 1 for high-priority findings or unknown results.
+    #[arg(long, value_enum)]
+    fail_on: Option<PolicyGate>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum PolicyGate {
+    High,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -48,7 +70,7 @@ enum Format {
     Cbom,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
 struct Endpoint {
     host: String,
     port: u16,
@@ -101,16 +123,30 @@ impl Endpoint {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> Result<std::process::ExitCode> {
     let args = Args::parse();
-    if args.tls.is_empty() && args.ssh.is_empty() && !args.local {
-        bail!("specify at least one --tls, --ssh, or --local");
+    if args.mcp {
+        mcp::serve().await?;
+        return Ok(std::process::ExitCode::SUCCESS);
+    }
+    let targets = targets::collect(
+        &args.tls,
+        &args.ssh,
+        &args.targets,
+        &args.nmap_xml,
+        usize::try_from(args.max_targets).context("target limit does not fit this platform")?,
+    )?;
+    if targets.tls.is_empty() && targets.ssh.is_empty() && !args.local {
+        bail!("no targets found; specify --tls, --ssh, --targets, --nmap-xml, or --local");
+    }
+    if args.ca_file.is_some() && targets.tls.is_empty() {
+        bail!("--ca-file requires at least one TLS target");
     }
     let timeout = Duration::from_secs(args.timeout);
     let delay = Duration::from_millis(args.delay_ms);
     let mut findings: Vec<Finding> = Vec::new();
     let mut first_connection = true;
-    let trust = if args.tls.is_empty() {
+    let trust = if targets.tls.is_empty() {
         None
     } else {
         Some(
@@ -120,7 +156,7 @@ async fn main() -> Result<()> {
         )
     };
 
-    for endpoint in &args.tls {
+    for endpoint in &targets.tls {
         for hybrid in [false, true] {
             if !first_connection {
                 tokio::time::sleep(delay).await;
@@ -137,7 +173,7 @@ async fn main() -> Result<()> {
             );
         }
     }
-    for endpoint in &args.ssh {
+    for endpoint in &targets.ssh {
         if !first_connection {
             tokio::time::sleep(delay).await;
         }
@@ -148,7 +184,10 @@ async fn main() -> Result<()> {
         findings.extend(inventory::collect(timeout).await);
     }
 
-    let report = Report::new(findings);
+    let mut report = Report::new(findings);
+    if !args.nmap_xml.is_empty() {
+        report.limitations.push("Nmap imports include only open TCP services identified as SSH or TLS; other services are skipped.");
+    }
     let stdout = io::stdout();
     let mut output = stdout.lock();
     match args.format {
@@ -163,7 +202,12 @@ async fn main() -> Result<()> {
             writeln!(output)?;
         }
     }
-    Ok(())
+    output.flush().context("flush report")?;
+    if args.fail_on.is_some() && report.fails_high_gate() {
+        Ok(std::process::ExitCode::FAILURE)
+    } else {
+        Ok(std::process::ExitCode::SUCCESS)
+    }
 }
 
 #[cfg(test)]

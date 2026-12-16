@@ -50,6 +50,24 @@ impl Finding {
 }
 
 impl Report {
+    pub(crate) fn fails_high_gate(&self) -> bool {
+        self.findings.iter().any(|finding| {
+            matches!(finding.status, Status::Unknown)
+                || matches!(finding.priority, Priority::High)
+                || [
+                    "certificate_trust",
+                    "leaf_certificate_authentication_quantum_risk",
+                ]
+                .iter()
+                .any(|key| {
+                    finding
+                        .evidence
+                        .get(*key)
+                        .is_some_and(|value| value == "unknown")
+                })
+        })
+    }
+
     pub(crate) fn new(findings: Vec<Finding>) -> Self {
         Self {
             schema_version: 1,
@@ -94,5 +112,40 @@ impl Report {
             writeln!(out, "  - {limitation}")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finding(status: Status, priority: Priority) -> Finding {
+        Finding {
+            target: "test".into(),
+            probe: "test".into(),
+            status,
+            priority,
+            evidence: BTreeMap::new(),
+            recommendation: String::new(),
+        }
+    }
+
+    #[test]
+    fn high_gate_fails_for_high_and_unknown_but_not_review() {
+        assert!(Report::new(vec![finding(Status::Observed, Priority::High)]).fails_high_gate());
+        assert!(Report::new(vec![finding(Status::Unknown, Priority::Unknown)]).fails_high_gate());
+        assert!(!Report::new(vec![finding(Status::Observed, Priority::Review)]).fails_high_gate());
+    }
+
+    #[test]
+    fn high_gate_fails_for_unknown_tls_trust_or_authentication() {
+        for key in [
+            "certificate_trust",
+            "leaf_certificate_authentication_quantum_risk",
+        ] {
+            let mut observed = finding(Status::Observed, Priority::Review);
+            observed.evidence.insert(key.into(), "unknown".into());
+            assert!(Report::new(vec![observed]).fails_high_gate(), "{key}");
+        }
     }
 }

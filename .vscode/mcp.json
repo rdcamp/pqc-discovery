@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "pqc-discovery": {
+      "type": "stdio",
+      "command": "docker",
+      "args": ["run", "--rm", "-i", "pqc-discovery:dev", "--mcp"]
+    }
+  }
+}
