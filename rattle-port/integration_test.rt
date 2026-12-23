@@ -24,6 +24,6 @@ fn main() -> u8 {
     let mut targets = target_set::TargetSet::new(cli.max_targets as usize);
     for spec in cli.tls.iter() { if targets.add("tls", spec.as_str()).is_err() { return 10; } }
     for spec in cli.ssh.iter() { if targets.add("ssh", spec.as_str()).is_err() { return 11; } }
-    if targets.tls.len() != 1 || targets.ssh.len() != 1 || targets.tls[0].host.as_str() != "fixture.test" { return 12; }
+    if targets.tls().len() != 1 || targets.ssh().len() != 1 || targets.tls()[0].host.as_str() != "fixture.test" { return 12; }
     0
 }

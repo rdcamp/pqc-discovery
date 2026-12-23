@@ -4,7 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
 pub fn run_collected(cli: &cli_args_test::Cli, targets: &target_set::TargetSet) -> Result<(String, u8), String> {
-    if cli.local || !targets.ssh.is_empty() || targets.tls.is_empty() { return Err("this flow requires TLS-only targets".into()); }
+    if cli.local || !targets.ssh().is_empty() || targets.tls().is_empty() { return Err("this flow requires TLS-only targets".into()); }
     let ca_path = match &cli.ca_file { Some(path) => Some(std::path::PathBuf::from(path)), None => None };
     let (roots, trust_error) = match tls_trust_inputs_mac::load(&ca_path, &tls_env_paths::from_env()) {
         Ok(v) => (Some(v), None),
@@ -13,7 +13,7 @@ pub fn run_collected(cli: &cli_args_test::Cli, targets: &target_set::TargetSet) 
     let mut dns = resolver::Resolver::new();
     let mut findings = Vec::new();
     let mut first = true;
-    for ep in targets.tls.iter() {
+    for ep in targets.tls().iter() {
         for hybrid in [false, true] {
             if !first { std::thread::sleep(Duration::from_millis(cli.delay_ms)); }
             first = false;

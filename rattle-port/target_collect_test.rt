@@ -8,7 +8,7 @@ fn main() -> u8 {
     let args = vec!["pqc".into(), "--max-targets=3".into(), "--tls=192.0.2.1:443".into(), "--targets=rattle-port/target_fixture.txt".into()];
     let cli = match cli_args_test::parse_args(&args) { Ok(cli) => cli, Err(_) => return 1 };
     let targets = match target_collect::collect(&cli) { Ok(t) => t, Err(_) => return 2 };
-    if targets.tls.len() != 2 || targets.ssh.len() != 1 || targets.tls[0].host != "192.0.2.1" || targets.tls[1].host != "192.0.2.2" || targets.ssh[0].host != "2001:db8::1" { return 3; }
+    if targets.tls().len() != 2 || targets.ssh().len() != 1 || targets.tls()[0].host != "192.0.2.1" || targets.tls()[1].host != "192.0.2.2" || targets.ssh()[0].host != "2001:db8::1" { return 3; }
     let args = vec!["pqc".into(), "--targets=-".into(), "--targets=-".into()];
     let cli = cli_args_test::parse_args(&args).unwrap();
     if target_collect::collect(&cli).is_ok() { return 4; }

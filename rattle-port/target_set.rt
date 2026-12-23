@@ -1,16 +1,21 @@
 // Target collection from supplied endpoint specs and target text; no file or network I/O.
+use std::collections::HashSet;
 use crate::{cidr, endpoint};
 #[derive(Drop)]
-pub struct TargetSet { pub tls: Vec<endpoint::Endpoint>, pub ssh: Vec<endpoint::Endpoint>, limit: usize }
+pub struct TargetSet { tls: Vec<endpoint::Endpoint>, ssh: Vec<endpoint::Endpoint>, seen_tls: HashSet<(String, u16)>, seen_ssh: HashSet<(String, u16)>, limit: usize }
 impl TargetSet {
-    pub fn new(limit: usize) -> Self { Self { tls: Vec::new(), ssh: Vec::new(), limit } }
-    fn add_endpoint(&mut self, protocol: &str, ep: endpoint::Endpoint) -> Result<(), String> {
-        let existing = if protocol == "tls" { &self.tls } else { &self.ssh };
-        for old in existing.iter() { if old.host == ep.host && old.port == ep.port { return Ok(()); } }
-        if self.tls.len() + self.ssh.len() >= self.limit { return Err(format!("target limit of {} exceeded", self.limit)); }
-        if protocol == "tls" { self.tls.push(ep); } else { self.ssh.push(ep); }
-        Ok(())
-    }
+pub fn new(limit: usize) -> Self { Self { tls: Vec::new(), ssh: Vec::new(), seen_tls: HashSet::new(), seen_ssh: HashSet::new(), limit } }
+pub fn tls(&self) -> &Vec<endpoint::Endpoint> { &self.tls }
+pub fn ssh(&self) -> &Vec<endpoint::Endpoint> { &self.ssh }
+fn add_endpoint(&mut self, protocol: &str, ep: endpoint::Endpoint) -> Result<(), String> {
+    let key = (ep.host.clone(), ep.port);
+    let exists = if protocol == "tls" { self.seen_tls.contains(&key) } else { self.seen_ssh.contains(&key) };
+    if exists { return Ok(()); }
+    if self.tls.len() + self.ssh.len() >= self.limit { return Err(format!("target limit of {} exceeded", self.limit)); }
+    if protocol == "tls" { self.seen_tls.insert(key); self.tls.push(ep); } else { self.seen_ssh.insert(key); self.ssh.push(ep); }
+    Ok(())
+}
+
     pub fn add(&mut self, protocol: &str, spec: &str) -> Result<(), String> {
         if protocol != "tls" && protocol != "ssh" { return Err("expected tls or ssh".into()); }
         if spec.contains('/') {
@@ -40,7 +45,7 @@ impl TargetSet {
 pub fn self_test() -> u8 {
     let mut targets = TargetSet::new(2);
     if targets.add_text("# fixture\ntls example.test:443\ntls example.test:443 # duplicate\nssh example.test:443", "fixture").is_err() { return 1; }
-    if targets.tls.len() != 1 || targets.ssh.len() != 1 { return 2; }
+    if targets.tls().len() != 1 || targets.ssh().len() != 1 { return 2; }
     if targets.add("tls", "example.test:443").is_err() { return 3; }
     if targets.add("tls", "other.test:443").is_ok() { return 4; }
     let mut targets = TargetSet::new(4);
@@ -49,9 +54,9 @@ pub fn self_test() -> u8 {
     if targets.add_text("tls", "bad").is_ok() { return 7; }
     if targets.add_text("tls example.test:443 extra", "bad").is_ok() { return 8; }
     if targets.add("tls", "192.0.2.3/30:443").is_err() { return 9; }
-    if targets.tls.len() != 2 || targets.tls[0].host != "192.0.2.1" || targets.tls[1].host != "192.0.2.2" { return 10; }
-    if targets.add("tls", "192.0.2.1:443").is_err() || targets.tls.len() != 2 { return 11; }
-    if targets.add("ssh", "[2001:db8::/127]:22").is_err() || targets.ssh.len() != 2 { return 12; }
+    if targets.tls().len() != 2 || targets.tls()[0].host != "192.0.2.1" || targets.tls()[1].host != "192.0.2.2" { return 10; }
+    if targets.add("tls", "192.0.2.1:443").is_err() || targets.tls().len() != 2 { return 11; }
+    if targets.add("ssh", "[2001:db8::/127]:22").is_err() || targets.ssh().len() != 2 { return 12; }
     if targets.add("ssh", "[2001:db8::2/128]:22").is_ok() { return 13; }
     if let Err(e) = targets.add_text("\ntls example.test:0", "bad") { if !e.starts_with("bad:2:") { return 14; } } else { return 15; }
     0

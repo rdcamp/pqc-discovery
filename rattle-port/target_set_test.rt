@@ -6,10 +6,21 @@ fn main() -> u8 {
     if result != 0 { return result; }
     let mut targets = target_set::TargetSet::new(8);
     if targets.add_text("# authorized targets\ntls 192.0.2.0/30:443\ntls 192.0.2.1:443\nssh 192.0.2.1:22\ntls [2001:db8::/127]:443\n", "fixture").is_err() { return 20; }
-    if targets.tls.len() != 4 || targets.ssh.len() != 1 { return 21; }
-    if targets.tls[0].host != "192.0.2.1" || targets.tls[1].host != "192.0.2.2" || targets.tls[2].host != "2001:db8::" || targets.tls[3].host != "2001:db8::1" { return 22; }
+    if targets.tls().len() != 4 || targets.ssh().len() != 1 { return 21; }
+    if targets.tls()[0].host != "192.0.2.1" || targets.tls()[1].host != "192.0.2.2" || targets.tls()[2].host != "2001:db8::" || targets.tls()[3].host != "2001:db8::1" { return 22; }
     let mut limited = target_set::TargetSet::new(2);
     if limited.add("tls", "example.com:443").is_err() { return 23; }
     if let Err(e) = limited.add("ssh", "192.0.2.0/30:22") { if !e.contains("target limit") { return 24; } } else { return 25; }
+    let mut large = target_set::TargetSet::new(65536);
+    if large.add("tls", "198.18.0.0/16:443").is_err() { return 26; }
+    if large.tls().len() != 65534 || large.tls()[0].host != "198.18.0.1" || large.tls()[65533].host != "198.18.255.254" { return 27; }
+    if large.add("tls", "198.18.0.0:443").is_err() || large.add("tls", "198.18.255.255:443").is_err() || large.tls().len() != 65536 { return 34; }
+    if large.add("tls", "198.18.1.4:443").is_err() { return 28; }
+    if large.add("ssh", "198.18.1.4:443").is_ok() { return 29; }
+    if large.add("ssh", "198.18.1.4:443").is_ok() || large.ssh().len() != 0 { return 30; }
+    let mut pair = target_set::TargetSet::new(2);
+    if pair.add("tls", "same.test:443").is_err() || pair.add("ssh", "same.test:443").is_err() { return 31; }
+    if pair.add("tls", "same.test:443").is_err() || pair.add("ssh", "same.test:443").is_err() { return 32; }
+    if pair.add("tls", "same.test:444").is_ok() || pair.add("tls", "same.test:444").is_ok() { return 33; }
     0
 }

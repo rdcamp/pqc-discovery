@@ -10,7 +10,8 @@ impl Drop for X509Guard {
 // Caller guarantees an ABI-compatible library and an unused, live context.
 pub unsafe fn add_der_roots(owner: &mut crate::tls_owner_mac::Owner, roots: &Vec<Vec<u8>>) -> Result<(), String> {
     if owner.ssl().is_null() == false { return Err("SSL already created".into()); }
-    if roots.is_empty() || roots.len() > 10000 { return Err("invalid root count".into()); }
+    // An empty selected set is an empty store, not a loading failure.
+    if roots.len() > 10000 { return Err("invalid root count".into()); }
     let h = owner.handle();
     let a = unsafe { dlsym(h, b"SSL_CTX_get_cert_store\0".as_ptr()) };
     let b = unsafe { dlsym(h, b"d2i_X509\0".as_ptr()) };

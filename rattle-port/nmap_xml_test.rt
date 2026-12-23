@@ -17,7 +17,7 @@ fn main() -> u8 {
     if hosts.len() != 2 || hosts[0].state != "up" || hosts[0].addresses.len() != 1 || hosts[0].ports.len() != 5 { return 2; }
     let mut targets = target_set::TargetSet::new(10);
     if nmap_model::add_hosts(&mut targets, &hosts, "fixture").is_err() { return 3; }
-    if targets.tls.len() != 2 || targets.ssh.len() != 1 || targets.tls[0].port != 443 || targets.tls[1].port != 8443 || targets.ssh[0].port != 22 { return 4; }
+    if targets.tls().len() != 2 || targets.ssh().len() != 1 || targets.tls()[0].port != 443 || targets.tls()[1].port != 8443 || targets.ssh()[0].port != 22 { return 4; }
     if nmap_xml_mac::parse("<wrong/>").is_ok() { return 5; }
     if nmap_xml_mac::parse("<nmaprun><host/></nmaprun>").is_ok() { return 6; }
     if nmap_xml_mac::parse("<nmaprun><host><status state='up'/><status state='down'/></host></nmaprun>").is_ok() { return 7; }

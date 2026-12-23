@@ -2,7 +2,7 @@
 use crate::{cli_args_test, target_set, ssh_resolved_flow, inventory_collect_mac};
 // Caller must supply a fully collected and validated target set.
 pub fn run_with_programs(cli: &cli_args_test::Cli, targets: &target_set::TargetSet, os: &str, arch: &str, ssh: &str, openssl: &str, sshd: &str) -> Result<(String, u8), String> {
-    if !cli.local || !targets.tls.is_empty() || targets.ssh.is_empty() || cli.ca_file.is_some() { return Err("this flow requires SSH targets and local inventory, without TLS or CA".into()); }
+    if !cli.local || !targets.tls().is_empty() || targets.ssh().is_empty() || cli.ca_file.is_some() { return Err("this flow requires SSH targets and local inventory, without TLS or CA".into()); }
     let mut findings = ssh_resolved_flow::scan_findings(cli, targets);
     for finding in inventory_collect_mac::collect_with_programs(os, arch, ssh, openssl, sshd, cli.timeout * 1000).into_iter() { findings.push(finding); }
     ssh_resolved_flow::render_findings(cli, findings)

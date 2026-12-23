@@ -14,8 +14,8 @@ fn main() -> u8 {
     ];
     let mut targets = target_set::TargetSet::new(10);
     if nmap_model::add_hosts(&mut targets, &hosts, "fixture").is_err() { return 1; }
-    if targets.tls.len() != 4 || targets.ssh.len() != 2 { return 2; }
-    if targets.tls[0].host != "192.0.2.10" || targets.tls[1].host != "2001:db8::1" || targets.tls[2].port != 8443 || targets.ssh[0].port != 22 { return 3; }
+    if targets.tls().len() != 4 || targets.ssh().len() != 2 { return 2; }
+    if targets.tls()[0].host != "192.0.2.10" || targets.tls()[1].host != "2001:db8::1" || targets.tls()[2].port != 8443 || targets.ssh()[0].port != 22 { return 3; }
     let bad = vec![Host { state: "up".into(), addresses: vec![address("192.0.2.1", "ipv6")], ports: vec![] }];
     if nmap_model::add_hosts(&mut target_set::TargetSet::new(10), &bad, "fixture").is_ok() { return 4; }
     let no_address = vec![Host { state: "up".into(), addresses: vec![], ports: vec![port("tcp", 443, "open", "https", "")] }];
@@ -29,6 +29,6 @@ fn main() -> u8 {
     if nmap_model::add_hosts(&mut target_set::TargetSet::new(10), &no_service, "fixture").is_ok() { return 9; }
     let precedence = vec![Host { state: "up".into(), addresses: vec![address("192.0.2.1", "ipv4")], ports: vec![port("tcp", 22, "open", "ssh", "ssl"), port("tcp", 9443, "open", "https-alt", "")] }];
     let mut classified = target_set::TargetSet::new(10);
-    if nmap_model::add_hosts(&mut classified, &precedence, "fixture").is_err() || classified.ssh.len() != 1 || classified.tls.len() != 1 { return 10; }
+    if nmap_model::add_hosts(&mut classified, &precedence, "fixture").is_err() || classified.ssh().len() != 1 || classified.tls().len() != 1 { return 10; }
     0
 }

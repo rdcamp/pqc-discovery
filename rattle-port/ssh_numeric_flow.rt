@@ -6,11 +6,11 @@ pub fn run(args: &[String]) -> Result<(String, u8), String> {
     let cli = match cli_args_test::parse_args(args) { Ok(v) => v, Err(e) => return Err(e) };
     if cli.local || cli.ca_file.is_some() { return Err("local inventory and CA options are not supported in this flow".into()); }
     let targets = match target_collect::collect(&cli) { Ok(v) => v, Err(e) => return Err(e) };
-    if !targets.tls.is_empty() || targets.ssh.is_empty() { return Err("this flow requires SSH-only targets".into()); }
-    for ep in targets.ssh.iter() { if ep.host.parse::<IpAddr>().is_err() { return Err("numeric IP address required".into()); } }
+    if !targets.tls().is_empty() || targets.ssh().is_empty() { return Err("this flow requires SSH-only targets".into()); }
+    for ep in targets.ssh().iter() { if ep.host.parse::<IpAddr>().is_err() { return Err("numeric IP address required".into()); } }
     let mut findings = Vec::new();
     let mut first = true;
-    for ep in targets.ssh.iter() {
+    for ep in targets.ssh().iter() {
         if !first { std::thread::sleep(Duration::from_millis(cli.delay_ms)); }
         first = false;
         findings.push(ssh_scan_mac::scan(ep, cli.timeout * 1000));

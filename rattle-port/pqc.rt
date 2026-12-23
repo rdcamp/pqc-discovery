@@ -83,28 +83,28 @@ fn main() -> u8 {
         Ok(t) => t,
         Err(e) => { eprintln!("target error: {}", e); return 2; },
     };
-    if targets.tls.is_empty() && targets.ssh.is_empty() && !cli.local {
+    if targets.tls().is_empty() && targets.ssh().is_empty() && !cli.local {
         eprintln!("no targets found; specify --tls, --ssh, --targets, --nmap-xml, or --local");
         return 2;
     }
-    if cli.ca_file.is_some() && targets.tls.is_empty() {
+    if cli.ca_file.is_some() && targets.tls().is_empty() {
         eprintln!("--ca-file requires at least one TLS target");
         return 2;
     }
-    if cli.local && targets.tls.is_empty() && !targets.ssh.is_empty() && cli.ca_file.is_none() {
+    if cli.local && targets.tls().is_empty() && !targets.ssh().is_empty() && cli.ca_file.is_none() {
         eprintln!("Experimental SSH and local inventory port: results are not yet validated for production");
         let (os, arch) = match platform_mac::labels() { Ok(value) => value, Err(e) => { eprintln!("platform error: {}", e); return 2; } };
         let (output, status) = match ssh_local_flow::run_with_programs(&cli, &targets, &os, &arch, "ssh", "openssl", "sshd") { Ok(value) => value, Err(e) => { eprintln!("flow error: {}", e); return 2; } };
         print!("{}", output);
         return status;
     }
-    if !cli.local && targets.tls.is_empty() && !targets.ssh.is_empty() && cli.ca_file.is_none() {
+    if !cli.local && targets.tls().is_empty() && !targets.ssh().is_empty() && cli.ca_file.is_none() {
         eprintln!("Experimental SSH-only port: results are not yet validated for production");
         let (output, status) = match ssh_resolved_flow::run_collected(&cli, &targets) { Ok(value) => value, Err(e) => { eprintln!("SSH error: {}", e); return 2; } };
         print!("{}", output);
         return status;
     }
-    if !cli.local && !targets.tls.is_empty() && targets.ssh.is_empty() {
+    if !cli.local && !targets.tls().is_empty() && targets.ssh().is_empty() {
         eprintln!("Experimental TLS observation: diagnostic only, not peer authentication or production-ready");
         let (output, status) = match tls_resolved_flow::run_collected(&cli, &targets) { Ok(value) => value, Err(e) => { eprintln!("TLS error: {}", e); return 2; } };
         println!("{}", output);
