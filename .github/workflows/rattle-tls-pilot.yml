@@ -46,5 +46,9 @@ jobs:
         run: sh rattle-port/tls_deadline_test.sh
       - name: Unavailable TLS selection
         run: sh rattle-port/tls_unavailable_finding_test.sh
+      - name: TCP connector deadlines
+        run: rattle-mac run rattle-port/tcp_deadline_test.rt
+      - name: Composed TLS loopback
+        run: sh rattle-port/tls_composed_test.sh
       - name: Verify fixture lockfile
         run: git diff --exit-code -- rattle-port/rust-fixture/Cargo.lock
