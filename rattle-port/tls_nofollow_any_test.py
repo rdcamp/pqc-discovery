@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 exe = sys.argv[1]
+symlink_error = "rejected: open rejected: symlink in path or symlink loop (not followed)" if sys.argv[2:] == ["--single-read"] else "rejected: open rejected"
 def check(path, expected):
     args = [exe] if path is None else [exe, path]
     p = subprocess.run(args, capture_output=True, text=True, timeout=3, check=True)
@@ -31,14 +32,14 @@ with tempfile.TemporaryDirectory(prefix="pqc-nofollow-") as root:
     check(base / "empty", "opened 0")
     check(base / "limit", "opened 1024")
     check(base / "large", "rejected: too large")
-    check(base / "link", "rejected: open rejected")
-    check(base / "dangling", "rejected: open rejected")
+    check(base / "link", symlink_error)
+    check(base / "dangling", symlink_error)
     check(base / "absent", "rejected: open rejected")
     check(base / "dir", "rejected: not a regular file")
     check(base / "fifo", "rejected: not a regular file")
     check(raw, "opened 3")
     # O_NOFOLLOW_ANY rejects symlinks in every tested component.
-    check(base / "dirlink" / "file", "rejected: open rejected")
+    check(base / "dirlink" / "file", symlink_error)
     def limit_fds():
         resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
     for path in (base / "file", base / "dir", base / "large", base / "link"):

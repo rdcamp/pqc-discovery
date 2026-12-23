@@ -52,5 +52,10 @@ jobs:
         run: sh rattle-port/tls_composed_test.sh
       - name: CLI identity regression
         run: sh rattle-port/tls_cli_identity_test.sh
+      - name: Trust-store single-read safety
+        run: |
+          bash rattle-port/tls_single_read_test.sh
+          bash rattle-port/tls_nofollow_any_test.sh
+          python3 rattle-port/tls_single_read_mock_test.py
       - name: Verify fixture lockfile
         run: git diff --exit-code -- rattle-port/rust-fixture/Cargo.lock
