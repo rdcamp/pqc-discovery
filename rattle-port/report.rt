@@ -42,12 +42,19 @@ impl Report {
             "Failed probes do not establish that an algorithm is unsupported.".into(),
             "Priorities are preliminary and do not account for data sensitivity or retention.".into(),
             ], findings } }
-            pub fn render_text(&self) -> String {
+            pub fn render_text(&self) -> String { self.render_text_styled(false, false) }
+            pub fn render_text_for_stdout(&self) -> String { use std::io::IsTerminal; let tty = std::io::stdout().is_terminal(); let color = tty && std::env::var("NO_COLOR").unwrap_or_default().is_empty() && std::env::var("TERM").unwrap_or_default() != "dumb"; self.render_text_styled(tty, color) }
+            fn render_text_styled(&self, highlight: bool, color: bool) -> String {
                 let mut out = String::from("PQC discovery report\n");
                 for finding in &self.findings {
                     let status = match finding.status { Status::Observed => "observed", Status::Unknown => "unknown" };
                     let priority = match finding.priority { Priority::High => "high", Priority::Review => "review", Priority::Informational => "informational", Priority::Unknown => "unknown" };
+                    let cert_risk = status == "observed" && match finding.evidence.get("leaf_certificate_authentication_quantum_risk") { Some(value) => value.as_str() == "quantum_vulnerable", None => false };
+                    let emphasis = highlight && status == "observed" && (cert_risk || priority == "high");
+                    if emphasis && color { out.push_str("\x1b[1;31m"); }
+                    if emphasis { out.push_str(if cert_risk { "\n[QUANTUM-VULNERABLE CERTIFICATE AUTH]" } else { "\n[HIGH PRIORITY]" }); }
                     out.push_str(&format!("\n{} [{}: {}, priority: {}]\n", finding.target, finding.probe, status, priority));
+                    if emphasis && color { out.push_str("\x1b[0m"); }
                     for (name, value) in &finding.evidence {
                         let safe_value: String = value.chars().flat_map(char::escape_default).collect();
                         out.push_str(&format!("  {}: {}\n", name, safe_value));
@@ -98,6 +105,29 @@ pub fn self_test() -> u8 {
         if !unknown_report.render_text().contains("\nexample [tls: unknown, priority: unknown]\n  error: failed\n  Recommendation: Investigate the probe error; PQC support is unknown.\n") { return 13; }
         let escaped_report = Report::new(vec![Finding::unknown("x".into(), "tls", "a\nb".into())]);
         if !escaped_report.render_text().contains("  error: a\\nb\n") { return 14; }
+    let mut risk = test_finding(Status::Observed, Priority::Review);
+    risk.target = "risk.example".into();
+    risk.probe = "tls".into();
+    risk.evidence.insert("leaf_certificate_authentication_quantum_risk".into(), "quantum_vulnerable".into());
+    let risk_report = Report::new(vec![risk]);
+    let styled = risk_report.render_text_styled(true, true);
+    if !styled.contains("\x1b[1;31m\n[QUANTUM-VULNERABLE CERTIFICATE AUTH]\nrisk.example [tls:") || !styled.contains("\x1b[0m") { return 16;
+    }
+    let no_color = risk_report.render_text_styled(true, false);
+    if !no_color.contains("[QUANTUM-VULNERABLE CERTIFICATE AUTH]") || no_color.contains("\x1b") { return 17;
+    }
+    let plain = risk_report.render_text();
+    if plain.contains("[QUANTUM-VULNERABLE CERTIFICATE AUTH]") || plain.contains("\x1b") { return 18;
+    }
+    let unknown_styled = unknown_report.render_text_styled(true, true);
+    if unknown_styled.contains("[HIGH PRIORITY]") || unknown_styled.contains("\x1b") { return 19;
+    }
+    let high = Report::new(vec![test_finding(Status::Observed, Priority::High)]);
+    if !high.render_text_styled(true, false).contains("[HIGH PRIORITY]") { return 20;
+    }
+    let review = Report::new(vec![test_finding(Status::Observed, Priority::Review)]);
+    if review.render_text_styled(true, true).contains("\x1b") { return 21;
+    }
     if test_json() != 0 { return 15; }
         0
 }
