@@ -1,0 +1,23 @@
+// Local language probe: no FFI or network.
+use std::sync::atomic::{AtomicUsize, Ordering};
+static LOG: AtomicUsize = AtomicUsize::new(0);
+struct Guard { id: usize }
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let old = LOG.load(Ordering::SeqCst);
+        LOG.store(old * 10 + self.id, Ordering::SeqCst);
+    }
+}
+fn scope(early: bool) {
+    let _a = Guard { id: 1 };
+    let _b = Guard { id: 2 };
+    if early { return; }
+}
+fn main() {
+    LOG.store(0, Ordering::SeqCst);
+    scope(false);
+    assert_eq!(LOG.load(Ordering::SeqCst), 21);
+    LOG.store(0, Ordering::SeqCst);
+    scope(true);
+    assert_eq!(LOG.load(Ordering::SeqCst), 21);
+}

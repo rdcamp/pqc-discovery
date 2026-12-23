@@ -1,0 +1,22 @@
+// Pure mapping from caller-supplied TLS evidence; no connection or trust validation.
+use std::collections::BTreeMap;
+use crate::report;
+
+pub fn observed(target: String, hybrid_probe: bool, evidence: BTreeMap<String, String>) -> report::Finding {
+    let is_hybrid = match evidence.get("key_exchange") { Some(value) => value.as_str() == "X25519MLKEM768", None => false };
+    let trust_status = match evidence.get("certificate_trust") { Some(value) => value.as_str(), None => "" };
+    let auth_risk = match evidence.get("leaf_certificate_authentication_quantum_risk") { Some(value) => value.as_str(), None => "" };
+    let trust_recommendation = if trust_status == "untrusted" { " Investigate the certificate chain, validity, and server name before trusting this endpoint." } else if trust_status == "unknown" || !evidence.contains_key("certificate_trust") { " Resolve the certificate verification error before trusting this endpoint." } else { "" };
+    let recommendation = if is_hybrid {
+        "Hybrid ML-KEM key exchange was negotiated; test client compatibility."
+    } else {
+        "Inventory data sensitivity and retention; prioritize hybrid PQC key exchange for long-lived sensitive data."
+    };
+    let auth_recommendation = if auth_risk == "quantum_vulnerable" {
+        " Quantum-vulnerable classical certificate authentication was observed. A sufficiently capable quantum attacker could enable impersonation; plan migration of certificate authentication and clients."
+    } else {
+        " Certificate authentication quantum resistance is unknown; inspect the full certificate chain and handshake signatures."
+    };
+    let priority = if is_hybrid && trust_status != "untrusted" && auth_risk != "quantum_vulnerable" { report::Priority::Review } else { report::Priority::High };
+    report::Finding { target, probe: if hybrid_probe { "tls_hybrid".into() } else { "tls".into() }, status: report::Status::Observed, priority, evidence, recommendation: format!("{}{}{}", recommendation, auth_recommendation, trust_recommendation) }
+}

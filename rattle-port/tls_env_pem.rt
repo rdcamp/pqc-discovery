@@ -1,0 +1,56 @@
+// Experimental Darwin-only bounded override loader. Not a trust store.
+use std::collections::HashSet;
+use std::fs::{self, OpenOptions};
+use std::io::Read;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::Path;
+const FILE_LIMIT: usize = 16 * 1024 * 1024;
+const TOTAL_LIMIT: usize = 32 * 1024 * 1024;
+const ENTRY_LIMIT: usize = 256;
+const DIR_LIMIT: usize = 32;
+const CERT_LIMIT: usize = 4096;
+fn add_file(path: &Path, seen: &mut HashSet<(u64, u64)>, total: &mut usize, certs: &mut Vec<Vec<u8>>) -> Result<(), String> {
+    // Best-effort precheck; not race-safe. Darwin flags are requested but unverified.
+    let before = fs::symlink_metadata(path).map_err(|e| format!("metadata: {}", e))?;
+    if before.file_type().is_symlink() { return Err("symlinks unsupported".into()); }
+    if !before.is_file() { return Err("not a regular file".into()); }
+    let file = OpenOptions::new().read(true).custom_flags(0x104).open(path).map_err(|e| format!("open: {}", e))?;
+    let meta = file.metadata().map_err(|e| format!("metadata: {}", e))?;
+    if !meta.is_file() { return Err("not a regular file".into()); }
+    if !seen.insert((meta.dev(), meta.ino())) { return Ok(()); }
+    let limit = std::cmp::min(FILE_LIMIT, TOTAL_LIMIT - *total);
+    let mut bytes = Vec::new();
+    file.take((limit + 1) as u64).read_to_end(&mut bytes).map_err(|e| format!("read: {}", e))?;
+    if bytes.len() > limit { return Err("input limit exceeded".into()); }
+    *total += bytes.len();
+    let (mut found, errors) = crate::tls_pem::scan(&bytes);
+    if errors != 0 { return Err("PEM parse error".into()); }
+    if found.len() > CERT_LIMIT - certs.len() { return Err("certificate count limit exceeded".into()); }
+    certs.append(&mut found);
+    Ok(())
+}
+pub fn load(paths: &crate::tls_env_paths::Paths) -> Result<Vec<Vec<u8>>, String> {
+    if paths.dirs.len() > DIR_LIMIT { return Err("directory limit exceeded".into()); }
+    let mut seen = HashSet::new();
+    let mut total = 0usize;
+    let mut certs = Vec::new();
+    let mut entries = 0usize;
+    if let Some(path) = &paths.file { add_file(path, &mut seen, &mut total, &mut certs)?; }
+    for dir in &paths.dirs {
+        let meta = fs::symlink_metadata(dir).map_err(|e| format!("directory metadata: {}", e))?;
+        if meta.file_type().is_symlink() { return Err("directory symlinks unsupported".into()); }
+        let reader = fs::read_dir(dir).map_err(|e| format!("directory: {}", e))?;
+        for entry in reader {
+            entries += 1;
+            if entries > ENTRY_LIMIT { return Err("entry limit exceeded".into()); }
+            let entry = entry.map_err(|e| format!("entry: {}", e))?;
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path).map_err(|e| format!("entry metadata: {}", e))?;
+            if meta.file_type().is_symlink() { return Err("symlinks unsupported".into()); }
+            if meta.is_file() { add_file(&path, &mut seen, &mut total, &mut certs)?; }
+        }
+    }
+    certs.sort();
+    certs.dedup();
+    Ok(certs)
+}

@@ -1,0 +1,16 @@
+// macOS uname ABI: five 256-byte character arrays. Do not use on other platforms.
+unsafe extern "C" { fn uname(buf: *mut u8) -> i32; }
+pub fn labels() -> Result<(String, String), String> {
+    let mut b = [0u8; 1280];
+    if unsafe { uname(b.as_mut_ptr()) } != 0 { return Err("uname failed".into()); }
+    let mut i = 0usize;
+    while i < 256 && b[i] != 0 { i += 1; }
+    let mut j = 1024usize;
+    while j < 1280 && b[j] != 0 { j += 1; }
+    if i == 256 || j == 1280 { return Err("unterminated uname field".into()); }
+    let sys = String::from_utf8_lossy(&b[..i]);
+    let machine = String::from_utf8_lossy(&b[1024..j]);
+    if sys != "Darwin" { return Err("not Darwin".into()); }
+    let arch = if machine == "arm64" { "aarch64" } else if machine == "x86_64" { "x86_64" } else { return Err("unsupported macOS architecture".into()); };
+    Ok(("macos".into(), arch.into()))
+}

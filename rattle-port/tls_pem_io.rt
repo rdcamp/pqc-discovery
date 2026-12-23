@@ -1,0 +1,10 @@
+// Bounded experimental reader, independent of path selection and trust.
+use std::io::Read;
+pub fn read_bounded<R: Read + Drop>(reader: R) -> Result<(Vec<Vec<u8>>, usize), String> {
+    let mut bytes = Vec::new();
+    if let Err(e) = reader.take(16777217u64).read_to_end(&mut bytes) {
+        return Err(format!("read: {}", e));
+    }
+    if bytes.len() > 16777216 { return Err("input exceeds 16 MiB".into()); }
+    Ok(crate::tls_pem::scan(&bytes))
+}

@@ -1,0 +1,25 @@
+// Pipe test fixture only; not a JSON-RPC or MCP server.
+mod json_parse;
+mod mcp_envelope;
+mod mcp_framing;
+mod report;
+use std::io::{BufReader, Write};
+fn main() -> u8 {
+    let mut reader = BufReader::new(std::io::stdin());
+    loop {
+        match mcp_framing::read_frame(&mut reader) {
+            Ok(Some(s)) => {
+                match mcp_envelope::parse_envelope(&s) {
+                    Ok(e) => {
+                        let kind = if e.id.is_some() { "request" } else { "notification" };
+                        println!("{{\"kind\":\"{}\",\"method\":{}}}", kind, report::json_quote(&e.method));
+                    },
+                    Err(_) => println!("{{\"kind\":\"invalid\"}}"),
+                }
+                if std::io::stdout().flush().is_err() { return 2; }
+            },
+            Ok(None) => return 0,
+            Err(_) => return 1,
+        }
+    }
+}

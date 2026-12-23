@@ -1,0 +1,58 @@
+// Isolated initialize response experiment. Not a server or dispatcher.
+// Deliberately accepts only empty client capabilities; no tool calls are implemented.
+use crate::json_parse::Json;
+use crate::mcp_envelope::Envelope;
+use crate::report::json_quote;
+
+fn client_info_ok(v: &Json) -> bool {
+    let fields = match v { Json::Object(p) => p, _ => return false };
+    let mut name = false;
+    let mut version = false;
+    for (key, value) in fields {
+        if key == "name" {
+            if name { return false; }
+            match value { Json::Text(_) => name = true, _ => return false }
+        } else if key == "version" {
+            if version { return false; }
+            match value { Json::Text(_) => version = true, _ => return false }
+        } else {
+            return false;
+        }
+    }
+    name && version
+}
+
+pub fn handle_initialize(e: &Envelope) -> Result<Option<String>, String> {
+    if e.method != "initialize" { return Err("not initialize".to_string()); }
+    let fields = match &e.params { Some(Json::Object(p)) => p, _ => return Err("missing params".to_string()) };
+    let mut version: Option<&str> = None;
+    let mut caps = false;
+    let mut client = false;
+    for (key, value) in fields {
+        if key == "protocolVersion" {
+            if version.is_some() { return Err("duplicate version".to_string()); }
+            match value { Json::Text(s) => version = Some(s.as_str()), _ => return Err("invalid version".to_string()) }
+        } else if key == "capabilities" {
+            if caps { return Err("duplicate capabilities".to_string()); }
+            match value { Json::Object(p) if p.len() == 0 => caps = true, _ => return Err("unsupported capabilities".to_string()) }
+        } else if key == "clientInfo" {
+            if client || !client_info_ok(value) { return Err("invalid clientInfo".to_string()); }
+            client = true;
+        } else {
+            return Err("unsupported initialize field".to_string());
+        }
+    }
+    let requested = match version { Some(v) => v, None => return Err("missing version".to_string()) };
+    if !caps || !client { return Err("missing required field".to_string()); }
+    let selected = if requested == "2024-11-05" || requested == "2025-03-26" || requested == "2025-06-18" || requested == "2025-11-25" { requested } else { "2025-11-25" };
+    let id = match &e.id {
+        None => return Ok(None),
+        Some(Json::Text(s)) => json_quote(s),
+        Some(Json::Number(n)) => {
+            if n.parse::<i64>().is_err() { return Err("invalid integer id".to_string()); }
+            n.to_string()
+        },
+        _ => return Err("invalid id".to_string()),
+    };
+    Ok(Some(format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":{},\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"rmcp\",\"version\":\"3.15.0\"}}}}}}", id, json_quote(selected))))
+}

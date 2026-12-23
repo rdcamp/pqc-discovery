@@ -1,0 +1,98 @@
+// Experimental OpenSSL name formatting subset. Not an authentication API.
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+fn abbreviation(oid: &str) -> Option<&'static str> {
+    match oid {
+        "2.5.4.3" => Some("CN"),
+        "2.5.4.6" => Some("C"),
+        "2.5.4.7" => Some("L"),
+        "2.5.4.8" => Some("ST"),
+        "2.5.4.10" => Some("O"),
+        "2.5.4.11" => Some("OU"),
+        "0.9.2342.19200300.100.1.25" => Some("DC"),
+        "1.2.840.113549.1.9.1" => Some("Email"),
+        _ => None,
+    }
+}
+unsafe fn render_name(h: *mut u8, name: *mut u8) -> Result<String, String> {
+    if name.is_null() { return Err("missing name".into()); }
+    let a = unsafe { dlsym(h, b"X509_NAME_entry_count\0".as_ptr()) };
+    let b = unsafe { dlsym(h, b"X509_NAME_get_entry\0".as_ptr()) };
+    let c = unsafe { dlsym(h, b"X509_NAME_ENTRY_set\0".as_ptr()) };
+    let d = unsafe { dlsym(h, b"X509_NAME_ENTRY_get_object\0".as_ptr()) };
+    let e = unsafe { dlsym(h, b"X509_NAME_ENTRY_get_data\0".as_ptr()) };
+    let f = unsafe { dlsym(h, b"OBJ_obj2txt\0".as_ptr()) };
+    let g = unsafe { dlsym(h, b"ASN1_STRING_type\0".as_ptr()) };
+    let i = unsafe { dlsym(h, b"ASN1_STRING_length\0".as_ptr()) };
+    let j = unsafe { dlsym(h, b"ASN1_STRING_get0_data\0".as_ptr()) };
+    if a.is_null() || b.is_null() || c.is_null() || d.is_null() || e.is_null() || f.is_null() || g.is_null() || i.is_null() || j.is_null() { return Err("OpenSSL name symbol unavailable".into()); }
+    let count: unsafe extern "C" fn(*const u8) -> i32 = unsafe { std::mem::transmute(a) };
+    let entry: unsafe extern "C" fn(*const u8, i32) -> *mut u8 = unsafe { std::mem::transmute(b) };
+    let set: unsafe extern "C" fn(*const u8) -> i32 = unsafe { std::mem::transmute(c) };
+    let object: unsafe extern "C" fn(*const u8) -> *mut u8 = unsafe { std::mem::transmute(d) };
+    let data: unsafe extern "C" fn(*const u8) -> *mut u8 = unsafe { std::mem::transmute(e) };
+    let oid_text: unsafe extern "C" fn(*mut u8, i32, *const u8, i32) -> i32 = unsafe { std::mem::transmute(f) };
+    let kind: unsafe extern "C" fn(*const u8) -> i32 = unsafe { std::mem::transmute(g) };
+    let length: unsafe extern "C" fn(*const u8) -> i32 = unsafe { std::mem::transmute(i) };
+    let bytes: unsafe extern "C" fn(*const u8) -> *const u8 = unsafe { std::mem::transmute(j) };
+    let n = unsafe { count(name) };
+    if n < 0 || n > 128 { return Err("invalid name entry count".into()); }
+    let mut out = String::new();
+    let mut previous = -1;
+    for index in 0..n {
+        let item = unsafe { entry(name, index) };
+        if item.is_null() { return Err("missing name entry".into()); }
+        let group = unsafe { set(item) };
+        if group < 0 || group < previous { return Err("invalid name set".into()); }
+        let obj = unsafe { object(item) };
+        let value = unsafe { data(item) };
+        if obj.is_null() || value.is_null() { return Err("missing name object or value".into()); }
+        let mut buf = [0u8; 256];
+        let olen = unsafe { oid_text(buf.as_mut_ptr(), 256, obj, 1) };
+        if olen <= 0 || olen >= 256 { return Err("invalid name OID".into()); }
+        let oid = std::str::from_utf8(&buf[..olen as usize]).map_err(|_| "invalid name OID text".to_string())?;
+        let label = abbreviation(oid).ok_or_else(|| "unsupported name OID".to_string())?;
+        let tag = unsafe { kind(value) };
+        if tag != 12 && tag != 18 && tag != 19 && tag != 22 && tag != 26 { return Err("unsupported name value type".into()); }
+        let len = unsafe { length(value) };
+        if len < 0 || len > 8192 { return Err("invalid name value length".into()); }
+        let ptr = unsafe { bytes(value) };
+        let text = if len == 0 { "" } else {
+            if ptr.is_null() { return Err("missing name value".into()); }
+            let raw = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
+            std::str::from_utf8(raw).map_err(|_| "invalid name value UTF-8".to_string())?
+        };
+        if index > 0 { if group == previous { out.push_str(" + "); } else { out.push_str(", "); } }
+        out.push_str(label); out.push_str("="); out.push_str(text);
+        previous = group;
+    }
+    Ok(out)
+}
+// h and ssl must be live pointers from the same OpenSSL 4 library.
+pub unsafe fn peer_names(h: *mut u8, ssl: *mut u8) -> Result<(String, String), String> {
+    if h.is_null() || ssl.is_null() { return Err("null OpenSSL input".into()); }
+    let crypto = unsafe { dlopen(b"/opt/homebrew/opt/openssl/lib/libcrypto.4.dylib\0".as_ptr(), 1) };
+    if crypto.is_null() { return Err("libcrypto unavailable".into()); }
+    let a = unsafe { dlsym(h, b"SSL_get1_peer_certificate\0".as_ptr()) };
+    let b = unsafe { dlsym(crypto, b"X509_free\0".as_ptr()) };
+    let c = unsafe { dlsym(crypto, b"X509_get_subject_name\0".as_ptr()) };
+    let d = unsafe { dlsym(crypto, b"X509_get_issuer_name\0".as_ptr()) };
+    if a.is_null() || b.is_null() || c.is_null() || d.is_null() {
+        unsafe { dlclose(crypto); } return Err("OpenSSL name symbol unavailable".into());
+    }
+    let get_cert: unsafe extern "C" fn(*const u8) -> *mut u8 = unsafe { std::mem::transmute(a) };
+    let free_cert: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(b) };
+    let subject: unsafe extern "C" fn(*const u8) -> *mut u8 = unsafe { std::mem::transmute(c) };
+    let issuer: unsafe extern "C" fn(*const u8) -> *mut u8 = unsafe { std::mem::transmute(d) };
+    let cert = unsafe { get_cert(ssl) };
+    if cert.is_null() { unsafe { dlclose(crypto); } return Err("no peer certificate".into()); }
+    let result = match unsafe { render_name(crypto, subject(cert)) } {
+        Ok(s) => match unsafe { render_name(crypto, issuer(cert)) } { Ok(i) => Ok((s, i)), Err(e) => Err(e) },
+        Err(e) => Err(e),
+    };
+    unsafe { free_cert(cert); dlclose(crypto); }
+    result
+}

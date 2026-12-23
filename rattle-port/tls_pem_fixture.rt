@@ -1,0 +1,18 @@
+mod tls_base64;
+mod tls_pem;
+mod tls_pem_io;
+fn main() -> u8 {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() != 2 { return 2; }
+    let file = match std::fs::File::open(&args[1]) { Ok(f) => f, Err(_) => return 3 };
+    let (mut certs, errors) = match tls_pem_io::read_bounded(file) { Ok(v) => v, Err(_) => return 3 };
+    certs.sort();
+    certs.dedup();
+    eprintln!("errors={}", errors);
+    for cert in certs {
+        let mut hex = String::new();
+        for b in cert { hex.push_str(&format!("{:02x}", b)); }
+        println!("{}", hex);
+    }
+    0
+}

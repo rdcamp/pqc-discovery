@@ -1,0 +1,10 @@
+use std::sync::mpsc;
+use std::time::Duration;
+use std::thread;
+fn main() -> u8 {
+    let (tx, rx) = mpsc::channel();
+    let handle = thread::spawn(move || { thread::sleep(Duration::from_millis(100)); let _ = tx.send(7u8); });
+    if rx.recv_timeout(Duration::from_millis(10)).is_ok() { return 1; }
+    handle.join();
+    0
+}

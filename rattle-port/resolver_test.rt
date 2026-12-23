@@ -1,0 +1,42 @@
+mod resolver;
+use std::net::SocketAddr;
+use std::thread;
+use std::time::{Duration, Instant};
+fn fast(_host: String, port: u16) -> Result<Vec<SocketAddr>, String> {
+    Ok(vec![SocketAddr::new("127.0.0.1".parse().unwrap(), port)])
+}
+fn slow(host: String, port: u16) -> Result<Vec<SocketAddr>, String> {
+    thread::sleep(Duration::from_millis(200));
+    fast(host, port)
+}
+fn failure(_host: String, _port: u16) -> Result<Vec<SocketAddr>, String> { Err("synthetic failure".into()) }
+fn main() -> u8 {
+    let mut r = resolver::Resolver::new();
+    let start = Instant::now();
+    match r.resolve_with("x".into(), 22, start, 20, slow) {
+        Err(e) => if e != "operation timed out" { return 1; }, Ok(_) => return 2
+    }
+    if start.elapsed().as_millis() >= 150 { return 3; }
+    match r.resolve_with("x".into(), 22, Instant::now(), 100, fast) {
+        Err(e) => if e != "resolver busy" { return 4; }, Ok(_) => return 5
+    }
+    match r.resolve("127.0.0.1".into(), 44, Instant::now(), 100) { Ok(v) => if v.len() != 1 || v[0] != "127.0.0.1:44".parse::<SocketAddr>().unwrap() { return 17; }, Err(_) => return 18 }
+    match r.resolve("::1".into(), 45, Instant::now(), 100) { Ok(v) => if v.len() != 1 || v[0] != "[::1]:45".parse::<SocketAddr>().unwrap() { return 19; }, Err(_) => return 20 }
+    match r.resolve("127.0.0.1".into(), 44, Instant::now(), 0) { Err(e) => if e != "operation timed out" { return 21; }, Ok(_) => return 22 }
+    thread::sleep(Duration::from_millis(250));
+    match r.resolve_with("x".into(), 23, Instant::now(), 1000, fast) {
+        Ok(v) => if v.len() != 1 || v[0].port() != 23 { return 6; }, Err(_) => return 7
+    }
+    match r.resolve_with("x".into(), 22, Instant::now(), 1000, failure) {
+        Err(e) => if e != "synthetic failure" { return 8; }, Ok(_) => return 9
+    }
+    match r.resolve("localhost".into(), 42, Instant::now(), 1000) {
+        Ok(v) => { if v.is_empty() { return 10; } for addr in v { if !addr.ip().is_loopback() || addr.port() != 42 { return 11; } } },
+        Err(_) => return 12
+    }
+    match r.resolve("localhost".into(), 42, Instant::now(), 0) {
+        Err(e) => if e != "operation timed out" { return 13; }, Ok(_) => return 14
+    }
+    for i in 0..100 { match r.resolve_with("x".into(), 43, Instant::now(), 1000, fast) { Ok(v) => if v.len() != 1 || v[0].port() != 43 { return 15; }, Err(_) => return 16 } }
+    0
+}

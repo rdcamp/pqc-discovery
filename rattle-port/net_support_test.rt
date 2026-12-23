@@ -1,0 +1,3 @@
+// Loopback-only capability check for the installed Rattle standard library.
+use std::net::TcpListener;
+fn main() -> u8 { match TcpListener::bind("127.0.0.1:0") { Ok(_listener) => 0, Err(_) => 1 } }

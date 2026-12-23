@@ -1,0 +1,8 @@
+#[derive(Drop)]
+enum Json { Null, Bool(bool), Number(String), Text(String), Array(Vec<Json>), Object(Vec<(String, Json)>) }
+fn main() -> u8 {
+    let mut values = Vec::new();
+    values.push(Json::Text("ok".into()));
+    let j = Json::Array(values);
+    match j { Json::Array(v) => if v.len() == 1 && char::from_u32(0x1f600).unwrap() as u32 == 0x1f600 { 0 } else { 1 }, _ => 2 }
+}

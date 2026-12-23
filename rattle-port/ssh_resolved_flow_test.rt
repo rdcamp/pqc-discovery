@@ -1,0 +1,46 @@
+mod endpoint;
+mod report;
+mod ssh_addr_io;
+mod ssh_deadline_io;
+mod ssh_exchange_io;
+mod ssh_packet;
+mod ssh_kex;
+mod ssh_finding;
+mod ssh_scan_numeric; mod ssh_scan_mac; mod cidr; mod target_set; mod cli_args_test; mod input; mod target_collect; mod cbom; mod cbom_metadata; mod cbom_metadata_mac; mod cbom_generate_mac; mod resolver; mod ssh_resolved_io; mod ssh_scan_resolved; mod ssh_scan_resolved_mac; mod ssh_resolved_flow;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
+fn main() -> u8 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || -> u8 {
+        let start = Instant::now();
+        let (mut stream, _) = loop {
+            match listener.accept() {
+                Ok(pair) => break pair,
+                Err(_) => { if start.elapsed().as_millis() > 2000 { return 1; } std::thread::sleep(Duration::from_millis(10)); }
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let packet = ssh_packet::client(&[42u8; 16], &[99u8; 11]).unwrap();
+        if stream.write_all(b"SSH-2.0-fixture\r\n").is_err() || stream.write_all(&packet).is_err() { return 2; }
+        let mut id = vec![0u8; b"SSH-2.0-pqc-discovery_0.1\r\n".len()];
+        if stream.read_exact(&mut id).is_err() || id != b"SSH-2.0-pqc-discovery_0.1\r\n" { return 3; }
+        let mut recv = vec![0u8; packet.len()];
+        if stream.read_exact(&mut recv).is_err() { return 4; } if ssh_packet::decode(&recv).is_err() { return 4; }
+        0
+    });
+    let ep = endpoint::Endpoint { host: "127.0.0.1".into(), port: addr.port() };
+    let args: Vec<String> = vec!["pqc".into(), "--ssh".into(), format!("localhost:{}", addr.port()), "--format".into(), "json".into(), "--fail-on".into(), "high".into()];
+    let (json, status) = match ssh_resolved_flow::run(&args) { Ok(v) => v, Err(e) => { eprintln!("flow: {}", e); return 5; } };
+    if status != 0 { return 5; }
+    if server.join() != 0 { return 1; }
+    if !json.contains("\"status\": \"observed\"") || !json.contains("SSH-2.0-fixture") || !json.contains("\"recognized_hybrid_advertised\": \"true\"") { return 2; }
+    let unsupported: Vec<String> = vec!["pqc".into(), "--tls".into(), "localhost:443".into(), "--ssh".into(), "localhost:22".into()];
+    if ssh_resolved_flow::run(&unsupported).is_ok() { return 6; }
+    let local: Vec<String> = vec!["pqc".into(), "--local".into(), "--ssh".into(), "localhost:22".into()];
+    if ssh_resolved_flow::run(&local).is_ok() { return 7; }
+    0
+}

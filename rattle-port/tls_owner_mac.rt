@@ -1,0 +1,59 @@
+// Experimental OpenSSL 4 ownership helper. Not an authentication API.
+// Raw pointers exposed here are borrowed: they must not outlive Owner.
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+pub struct Owner {
+    handle: *mut u8,
+    ctx: *mut u8,
+    ssl: *mut u8,
+    new_ssl: unsafe extern "C" fn(*mut u8) -> *mut u8,
+    free_ctx: unsafe extern "C" fn(*mut u8),
+    free_ssl: unsafe extern "C" fn(*mut u8),
+}
+impl Owner {
+    // Caller guarantees that path names an ABI-compatible OpenSSL 4 library.
+    pub unsafe fn open_path(path: &str) -> Result<Owner, String> {
+        if path.is_empty() || path.as_bytes().contains(&0) { return Err("invalid library path".into()); }
+        let mut path_bytes = path.as_bytes().to_vec();
+        path_bytes.push(0);
+        let h = unsafe { dlopen(path_bytes.as_ptr(), 1) };
+        if h.is_null() { return Err("OpenSSL unavailable".into()); }
+        let a = unsafe { dlsym(h, b"TLS_client_method\0".as_ptr()) };
+        let b = unsafe { dlsym(h, b"SSL_CTX_new\0".as_ptr()) };
+        let c = unsafe { dlsym(h, b"SSL_CTX_free\0".as_ptr()) };
+        let d = unsafe { dlsym(h, b"SSL_new\0".as_ptr()) };
+        let e = unsafe { dlsym(h, b"SSL_free\0".as_ptr()) };
+        if a.is_null() || b.is_null() || c.is_null() || d.is_null() || e.is_null() {
+            unsafe { dlclose(h); }
+            return Err("OpenSSL allocation symbols unavailable".into());
+        }
+        let method: unsafe extern "C" fn() -> *mut u8 = unsafe { std::mem::transmute(a) };
+        let new_ctx: unsafe extern "C" fn(*mut u8) -> *mut u8 = unsafe { std::mem::transmute(b) };
+        let free_ctx: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(c) };
+        let new_ssl: unsafe extern "C" fn(*mut u8) -> *mut u8 = unsafe { std::mem::transmute(d) };
+        let free_ssl: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(e) };
+        let m = unsafe { method() };
+        if m.is_null() { unsafe { dlclose(h); } return Err("TLS method unavailable".into()); }
+        let ctx = unsafe { new_ctx(m) };
+        if ctx.is_null() { unsafe { dlclose(h); } return Err("SSL context allocation failed".into()); }
+        Ok(Owner { handle: h, ctx, ssl: std::ptr::null_mut(), new_ssl, free_ctx, free_ssl })
+    }
+    // Configure the context before creating its SSL object.
+    pub fn create_ssl(&mut self) -> Result<(), String> {
+        if !self.ssl.is_null() { return Err("SSL already allocated".into()); }
+        self.ssl = unsafe { (self.new_ssl)(self.ctx) };
+        if self.ssl.is_null() { return Err("SSL allocation failed".into()); }
+        Ok(())
+    }
+    pub fn handle(&self) -> *mut u8 { self.handle }
+    pub fn ctx(&self) -> *mut u8 { self.ctx }
+    pub fn ssl(&self) -> *mut u8 { self.ssl }
+}
+impl Drop for Owner {
+    fn drop(&mut self) {
+        unsafe { if !self.ssl.is_null() { (self.free_ssl)(self.ssl); } (self.free_ctx)(self.ctx); dlclose(self.handle); }
+    }
+}

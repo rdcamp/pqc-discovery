@@ -1,0 +1,36 @@
+mod report;
+mod tls_finding;
+use std::collections::BTreeMap;
+fn values(group: &str, trust: &str, risk: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    if group != "-" { map.insert("key_exchange".into(), group.into()); }
+    if trust != "-" { map.insert("certificate_trust".into(), trust.into()); }
+    if risk != "-" { map.insert("leaf_certificate_authentication_quantum_risk".into(), risk.into()); }
+    map
+}
+fn main() -> u8 {
+    let f = tls_finding::observed("example:443".into(), false, values("X25519MLKEM768", "trusted", "unknown"));
+    if f.recommendation != "Hybrid ML-KEM key exchange was negotiated; test client compatibility. Certificate authentication quantum resistance is unknown; inspect the full certificate chain and handshake signatures." { return 1; }
+    let report = report::Report::new(vec![f]);
+    let json = report.render_json();
+    if !json.contains("\"priority\": \"review\"") || !json.contains("\"probe\": \"tls\"") || !report.fails_high_gate() { return 2; }
+    let f = tls_finding::observed("example:443".into(), true, values("X25519MLKEM768", "untrusted", "unknown"));
+    if !f.recommendation.ends_with(" Investigate the certificate chain, validity, and server name before trusting this endpoint.") { return 3; }
+    let json = report::Report::new(vec![f]).render_json();
+    if !json.contains("\"priority\": \"high\"") || !json.contains("\"probe\": \"tls_hybrid\"") { return 4; }
+    let f = tls_finding::observed("example:443".into(), false, values("X25519MLKEM768", "trusted", "quantum_vulnerable"));
+    if !f.recommendation.contains("Quantum-vulnerable classical certificate authentication was observed.") { return 5; }
+    let json = report::Report::new(vec![f]).render_json();
+    if !json.contains("\"priority\": \"high\"") { return 6; }
+    let f = tls_finding::observed("example:443".into(), true, values("X25519", "-", "-"));
+    if f.recommendation != "Inventory data sensitivity and retention; prioritize hybrid PQC key exchange for long-lived sensitive data. Certificate authentication quantum resistance is unknown; inspect the full certificate chain and handshake signatures. Resolve the certificate verification error before trusting this endpoint." { return 7; }
+    let json = report::Report::new(vec![f]).render_json();
+    if !json.contains("\"priority\": \"high\"") || !json.contains("\"key_exchange\": \"X25519\"") { return 8; }
+    let f = tls_finding::observed("example:443".into(), true, values("X25519MLKEM768", "", ""));
+    if f.recommendation != "Hybrid ML-KEM key exchange was negotiated; test client compatibility. Certificate authentication quantum resistance is unknown; inspect the full certificate chain and handshake signatures." { return 9; }
+    let json = report::Report::new(vec![f]).render_json();
+    if !json.contains("\"priority\": \"review\"") { return 10; }
+    let f = tls_finding::observed("example:443".into(), true, values("X25519MLKEM768", "unknown", "unknown"));
+    if !f.recommendation.ends_with(" Resolve the certificate verification error before trusting this endpoint.") { return 11; }
+    0
+}

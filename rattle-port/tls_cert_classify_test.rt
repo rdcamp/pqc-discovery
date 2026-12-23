@@ -1,0 +1,16 @@
+mod tls_cert_classify;
+fn main() -> u8 {
+    for oid in vec!["1.2.840.113549.1.1.1", "1.2.840.113549.1.1.5", "1.2.840.113549.1.1.10", "1.2.840.113549.1.1.11", "1.2.840.113549.1.1.12", "1.2.840.113549.1.1.13", "1.2.840.10045.2.1", "1.2.840.10045.4.1", "1.2.840.10045.4.3.2", "1.2.840.10045.4.3.3", "1.2.840.10045.4.3.4", "1.3.101.112", "1.3.101.113"] {
+        if tls_cert_classify::quantum_risk(oid) != "quantum_vulnerable" { return 1; }
+        if tls_cert_classify::algorithm_name(oid) == "unrecognized; inspect the OID" { return 2; }
+    }
+    for oid in vec!["2.16.840.1.101.3.4.3.17", "2.16.840.1.101.3.4.3.18", "2.16.840.1.101.3.4.3.19"] {
+        if tls_cert_classify::quantum_risk(oid) != "post_quantum_algorithm" { return 3; }
+    }
+    if tls_cert_classify::algorithm_name("2.16.840.1.101.3.4.3.17") != "ML-DSA-44" || tls_cert_classify::algorithm_name("1.3.101.112") != "Ed25519" { return 4; }
+    if tls_cert_classify::quantum_risk("1.3.101.112.1") != "unknown" || tls_cert_classify::algorithm_name("") != "unrecognized; inspect the OID" { return 5; }
+    if tls_cert_classify::leaf_authentication_risk("post_quantum_algorithm", "quantum_vulnerable") != "quantum_vulnerable" { return 6; }
+    if tls_cert_classify::leaf_authentication_risk("quantum_vulnerable", "unknown") != "quantum_vulnerable" { return 7; }
+    if tls_cert_classify::leaf_authentication_risk("post_quantum_algorithm", "post_quantum_algorithm") != "unknown" { return 8; }
+    0
+}

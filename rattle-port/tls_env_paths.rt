@@ -1,0 +1,15 @@
+// Experimental override path selection only; no filesystem access.
+use std::path::PathBuf;
+#[derive(Drop)]
+pub struct Paths { pub file: Option<PathBuf>, pub dirs: Vec<PathBuf> }
+pub fn from_env() -> Paths {
+    let file = std::env::var_os("SSL_CERT_FILE").map(PathBuf::from);
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(value) = std::env::var_os("SSL_CERT_DIR") {
+        for path in std::env::split_paths(&value) {
+            if !path.as_os_str().is_empty() { dirs.push(path); }
+        }
+    }
+    Paths { file, dirs }
+}
+pub fn overridden(paths: &Paths) -> bool { paths.file.is_some() || paths.dirs.len() != 0 }

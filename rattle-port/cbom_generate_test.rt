@@ -1,0 +1,10 @@
+mod report;
+mod cbom;
+mod cbom_metadata;
+mod cbom_metadata_mac;
+mod cbom_generate_mac;
+fn main() -> u8 {
+    let report = report::Report::new(Vec::new());
+    match cbom_generate_mac::render(&report) { Ok(value) => println!("{}", value), Err(_) => return 1 }
+    0
+}

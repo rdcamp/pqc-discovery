@@ -1,0 +1,29 @@
+// Local integration test only; no discovery backend.
+mod report;
+mod cli_args_test;
+mod target_set;
+mod endpoint;
+mod cidr;
+fn main() -> u8 {
+    let args = vec![String::from("pqc"), String::from("--format"), String::from("json"), String::from("--fail-on"), String::from("high")];
+    let cli = match cli_args_test::parse_args(&args) { Ok(value) => value, Err(_) => return 1 };
+    if cli.format.as_str() != "json" || !cli.fail_on_high { return 2; }
+    let finding = report::Finding::unknown(String::from("fixture"), "tls", String::from("offline"));
+    let report = report::Report::new(vec![finding]);
+    if !report.fails_high_gate() { return 3; }
+    let output = report.render_json();
+    if !output.contains("fixture") || !output.contains("unknown") { return 4; }
+    if report::self_test() != 0 { return 5; }
+    let args = vec![String::from("pqc")];
+    let defaults = match cli_args_test::parse_args(&args) { Ok(value) => value, Err(_) => return 6 };
+    if defaults.format.as_str() != "text" || defaults.fail_on_high { return 7; }
+    let empty = report::Report::new(vec![]);
+    if empty.fails_high_gate() || !empty.render_text().contains("PQC discovery report") { return 8; }
+    let args = vec![String::from("pqc"), String::from("--tls"), String::from("fixture.test:443"), String::from("--tls"), String::from("fixture.test:443"), String::from("--ssh"), String::from("fixture.test:443"), String::from("--max-targets"), String::from("2")];
+    let cli = match cli_args_test::parse_args(&args) { Ok(value) => value, Err(_) => return 9 };
+    let mut targets = target_set::TargetSet::new(cli.max_targets as usize);
+    for spec in cli.tls.iter() { if targets.add("tls", spec.as_str()).is_err() { return 10; } }
+    for spec in cli.ssh.iter() { if targets.add("ssh", spec.as_str()).is_err() { return 11; } }
+    if targets.tls.len() != 1 || targets.ssh.len() != 1 || targets.tls[0].host.as_str() != "fixture.test" { return 12; }
+    0
+}

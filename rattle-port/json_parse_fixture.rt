@@ -1,0 +1,39 @@
+mod json_parse;
+mod input;
+mod report;
+use json_parse::Json;
+fn render(v: &Json) -> String {
+    match v {
+        Json::Null => "null".to_string(),
+        Json::Bool(b) => if *b { "true".to_string() } else { "false".to_string() },
+        Json::Number(n) => n.to_string(),
+        Json::Text(s) => report::json_quote(s),
+        Json::Array(a) => {
+            let mut out = "[".to_string();
+            for (i, item) in a.iter().enumerate() {
+                if i > 0 { out.push(','); }
+                out.push_str(&render(item));
+            }
+            out.push(']');
+            out
+        },
+        Json::Object(o) => {
+            let mut out = "{".to_string();
+            for (i, pair) in o.iter().enumerate() {
+                if i > 0 { out.push(','); }
+                out.push_str(&report::json_quote(&pair.0));
+                out.push(':');
+                out.push_str(&render(&pair.1));
+            }
+            out.push('}');
+            out
+        },
+    }
+}
+fn main() -> u8 {
+    let input = match input::read_stdin() { Ok(s) => s, Err(_) => return 2 };
+    match json_parse::parse_json(&input) {
+        Ok(v) => { println!("{}", render(&v)); 0 },
+        Err(_) => 1,
+    }
+}

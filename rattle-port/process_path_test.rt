@@ -1,0 +1,13 @@
+// Run the built binary with PATH restricted to rattle-port/fixtures/bin.
+mod process_mac;
+fn main() -> u8 {
+    match process_mac::run("pqc-rattle-fixture", &["version"], 2000) {
+        Ok(s) => if s != "fixture openssl" { return 1; },
+        Err(_) => return 2,
+    }
+    match process_mac::run("pqc-rattle-missing-fixture", &[], 2000) {
+        Ok(_) => return 3,
+        Err(e) => if !e.contains("cannot run pqc-rattle-missing-fixture") { return 4; },
+    }
+    0
+}

@@ -1,0 +1,15 @@
+mod report;
+
+fn main() -> u8 {
+    let finding = report::Finding::unknown(String::from("fixture"), "tls", String::from("offline"));
+    let mut evidence = std::collections::BTreeMap::new();
+    evidence.insert("certificate_trust".into(), "unknown".into());
+    evidence.insert("escapes".into(), "é\n\"\\\t".into());
+    let observed = report::Finding { target: "fixture-2".into(), probe: "ssh".into(), status: report::Status::Observed, priority: report::Priority::High, evidence, recommendation: "review".into() };
+    let report = report::Report::new(vec![finding, observed]);
+    println!("{}", report.render_json());
+    println!("--text--");
+    print!("{}", report.render_text());
+    println!("--gate--\n{}", report.fails_high_gate());
+    0
+}

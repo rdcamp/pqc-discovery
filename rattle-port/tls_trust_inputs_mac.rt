@@ -1,0 +1,13 @@
+use std::path::PathBuf;
+// Diagnostic raw input selection only. No DER validation or authentication.
+pub fn load(ca_file: &Option<PathBuf>, paths: &crate::tls_env_paths::Paths) -> Result<Vec<Vec<u8>>, String> {
+    if let Some(path) = ca_file {
+        let data = crate::tls_single_read_mac::read_file(path.as_os_str(), 16 * 1024 * 1024)?;
+        let (certs, errors, exceeded) = crate::tls_pem::scan_limited(&data, 4096);
+        if exceeded { return Err("certificate count exceeded".into()); }
+        if errors > 0 { return Err("PEM parse error".into()); }
+        if certs.is_empty() { return Err("CA file contains no certificates".into()); }
+        return Ok(certs);
+    }
+    crate::tls_root_select_mac::load(paths)
+}

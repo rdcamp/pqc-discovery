@@ -1,0 +1,20 @@
+// Experimental shared TCP connector; addresses must already be resolved.
+use std::net::{SocketAddr, TcpStream};
+use std::time::{Duration, Instant};
+
+pub fn connect_addresses(addresses: Vec<SocketAddr>, start: Instant, timeout_ms: u64) -> Result<TcpStream, String> {
+    let mut last = "connect to endpoint: no addresses".to_string();
+    for addr in addresses {
+        let elapsed = start.elapsed().as_millis();
+        if elapsed >= timeout_ms as u128 { return Err("operation timed out".into()); }
+        match TcpStream::connect_timeout(&addr, Duration::from_millis(timeout_ms - elapsed as u64)) {
+            Ok(stream) => {
+                if start.elapsed().as_millis() >= timeout_ms as u128 { return Err("operation timed out".into()); }
+                return Ok(stream);
+            }
+            Err(e) => last = format!("connect to endpoint: {}", e),
+        }
+    }
+    if start.elapsed().as_millis() >= timeout_ms as u128 { return Err("operation timed out".into()); }
+    Err(last)
+}

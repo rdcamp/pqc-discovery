@@ -1,0 +1,13 @@
+// Experimental local-only flow. Caller selects executable paths and platform labels.
+use crate::{cli_args_test, inventory_collect_mac, report, cbom_generate_mac};
+pub fn run_with_programs(args: &[String], os: &str, arch: &str, ssh: &str, openssl: &str, sshd: &str) -> Result<(String, u8), String> {
+    let cli = match cli_args_test::parse_args(args) { Ok(cli) => cli, Err(e) => return Err(e) };
+    if !cli.local { return Err("local inventory must be requested".into()); }
+    if !cli.tls.is_empty() || !cli.ssh.is_empty() || !cli.targets.is_empty() || !cli.nmap_xml.is_empty() || cli.ca_file.is_some() { return Err("network and target options are not supported by local flow".into()); }
+    let findings = inventory_collect_mac::collect_with_programs(os, arch, ssh, openssl, sshd, cli.timeout * 1000);
+    let report = report::Report::new(findings);
+    let status = if cli.fail_on_high && report.fails_high_gate() { 1 } else { 0 };
+    let mut output = if cli.format == "text" { report.render_text() } else if cli.format == "json" { report.render_json() } else { match cbom_generate_mac::render(&report) { Ok(value) => value, Err(e) => return Err(e) } };
+    if cli.format != "text" { output.push('\n'); }
+    Ok((output, status))
+}

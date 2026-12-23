@@ -1,0 +1,17 @@
+// Isolated ping response helper, not an MCP server or dispatcher.
+use crate::json_parse::Json;
+use crate::mcp_envelope::Envelope;
+use crate::report::json_quote;
+pub fn handle_ping(e: &Envelope) -> Result<Option<String>, String> {
+    if e.method != "ping" { return Err("not ping".to_string()); }
+    let id = match &e.id {
+        None => return Ok(None),
+        Some(Json::Text(s)) => json_quote(s),
+        Some(Json::Number(n)) => {
+            if n.parse::<i64>().is_err() { return Err("invalid integer id".to_string()); }
+            n.to_string()
+        },
+        _ => return Err("invalid id".to_string()),
+    };
+    Ok(Some(format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{}}}}", id)))
+}

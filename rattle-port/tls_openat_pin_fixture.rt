@@ -1,0 +1,52 @@
+// Isolated macOS pinned-directory diagnostic; not a trust loader.
+use std::fs::File;
+use std::io::{Read, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::io::{AsRawFd, FromRawFd};
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+struct Library(*mut u8);
+impl Drop for Library { fn drop(&mut self) { unsafe { dlclose(self.0); } } }
+fn run() -> Result<Vec<u8>, String> {
+    let dir = std::env::args_os().nth(1).ok_or("missing directory")?;
+    let name = std::env::args_os().nth(2).ok_or("missing name")?;
+    let mut dir_bytes = dir.as_os_str().as_bytes().to_vec();
+    let mut name_bytes = name.as_os_str().as_bytes().to_vec();
+    if dir_bytes.is_empty() || dir_bytes.contains(&0) { return Err("invalid directory".into()); }
+    if name_bytes.is_empty() || name_bytes.contains(&0) || name_bytes.contains(&b'/') || name_bytes == b"." || name_bytes == b".." { return Err("invalid name".into()); }
+    dir_bytes.push(0); name_bytes.push(0);
+    let h = unsafe { dlopen(b"/usr/lib/libSystem.B.dylib\0".as_ptr(), 1) };
+    if h.is_null() { return Err("library unavailable".into()); }
+    let lib = Library(h);
+    let op = unsafe { dlsym(lib.0, b"open\0".as_ptr()) };
+    let oa = unsafe { dlsym(lib.0, b"openat\0".as_ptr()) };
+    if op.is_null() || oa.is_null() { return Err("symbols unavailable".into()); }
+    let open: unsafe extern "C" fn(*const u8, i32) -> i32 = unsafe { std::mem::transmute(op) };
+    let openat: unsafe extern "C" fn(i32, *const u8, i32) -> i32 = unsafe { std::mem::transmute(oa) };
+    // O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC.
+    let fd = unsafe { open(dir_bytes.as_ptr(), 0x21100000) };
+    if fd < 0 { return Err("directory open rejected".into()); }
+    let directory = unsafe { File::from_raw_fd(fd) };
+    println!("ready");
+    std::io::stdout().flush().map_err(|e| format!("flush: {}", e))?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).map_err(|e| format!("input: {}", e))?;
+    // Single-component name; O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC.
+    let child_fd = unsafe { openat(directory.as_raw_fd(), name_bytes.as_ptr(), 0x01000104) };
+    if child_fd < 0 { return Err("child open rejected".into()); }
+    let child = unsafe { File::from_raw_fd(child_fd) };
+    if !child.metadata().map_err(|e| format!("metadata: {}", e))?.is_file() { return Err("not a regular file".into()); }
+    let mut data = Vec::new();
+    child.take(1025).read_to_end(&mut data).map_err(|e| format!("read: {}", e))?;
+    if data.len() > 1024 { return Err("too large".into()); }
+    Ok(data)
+}
+fn main() {
+    match run() {
+        Ok(data) => { let mut hex = String::new(); for b in data { hex.push_str(&format!("{:02x}", b)); } println!("data={}", hex); }
+        Err(e) => println!("rejected: {}", e),
+    }
+}

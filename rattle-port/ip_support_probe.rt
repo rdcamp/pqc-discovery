@@ -1,0 +1,10 @@
+use std::net::{Ipv4Addr, Ipv6Addr};
+fn main() -> u8 {
+    let v4: Ipv4Addr = "192.0.2.9".parse().unwrap();
+    let x = u32::from(v4);
+    if Ipv4Addr::from(x).to_string() != "192.0.2.9" { return 1; }
+    let v6: Ipv6Addr = "2001:db8::1".parse().unwrap();
+    let y = u128::from(v6);
+    if Ipv6Addr::from(y).to_string() != "2001:db8::1" { return 2; }
+    0
+}

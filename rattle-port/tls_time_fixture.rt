@@ -1,0 +1,91 @@
+mod tls_cert_time_mac;
+mod tls_cert_oid_mac;
+use std::ffi::CStr;
+// Fixture-only inventory verification callback test. NEVER use to authenticate a peer.
+use std::{net::TcpStream, os::unix::io::AsRawFd, time::Duration};
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+unsafe extern "C" fn inventory_callback(_ok: i32, _ctx: *mut u8) -> i32 { 1 }
+fn main() -> u8 {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() != 4 { return 1; }
+    let port: u16 = match args[1].parse() { Ok(p) => p, Err(_) => return 1 };
+    if port == 0 || args[2].as_bytes().contains(&0) || args[3].is_empty() || args[3].as_bytes().contains(&0) { return 1; }
+    let mut ca = args[2].as_bytes().to_vec(); ca.push(0);
+    let mut host = args[3].as_bytes().to_vec(); host.push(0);
+    let stream = match TcpStream::connect(("127.0.0.1", port)) { Ok(s) => s, Err(_) => return 2 };
+    if stream.set_read_timeout(Some(Duration::from_secs(2))).is_err() || stream.set_write_timeout(Some(Duration::from_secs(2))).is_err() { return 2; }
+    let h = unsafe { dlopen(b"/opt/homebrew/opt/openssl/lib/libssl.4.dylib\0".as_ptr(), 1) };
+    if h.is_null() { return 3; }
+    let a = unsafe { dlsym(h, b"TLS_client_method\0".as_ptr()) };
+    let b = unsafe { dlsym(h, b"SSL_CTX_new\0".as_ptr()) };
+    let c = unsafe { dlsym(h, b"SSL_CTX_free\0".as_ptr()) };
+    let d = unsafe { dlsym(h, b"SSL_new\0".as_ptr()) };
+    let e = unsafe { dlsym(h, b"SSL_free\0".as_ptr()) };
+    let f = unsafe { dlsym(h, b"SSL_set_fd\0".as_ptr()) };
+    let g = unsafe { dlsym(h, b"SSL_connect\0".as_ptr()) };
+    let i = unsafe { dlsym(h, b"SSL_CTX_set_verify\0".as_ptr()) };
+    let j = unsafe { dlsym(h, b"SSL_CTX_load_verify_locations\0".as_ptr()) };
+    let k = unsafe { dlsym(h, b"SSL_set1_host\0".as_ptr()) };
+    let l = unsafe { dlsym(h, b"SSL_ctrl\0".as_ptr()) };
+    let n = unsafe { dlsym(h, b"SSL_get_verify_result\0".as_ptr()) };
+    if a.is_null() || b.is_null() || c.is_null() || d.is_null() || e.is_null() || f.is_null() || g.is_null() || i.is_null() || j.is_null() || k.is_null() || l.is_null() || n.is_null() { unsafe { dlclose(h); } return 4; }
+    let method: unsafe extern "C" fn() -> *const u8 = unsafe { std::mem::transmute(a) };
+    let new_ctx: unsafe extern "C" fn(*const u8) -> *mut u8 = unsafe { std::mem::transmute(b) };
+    let free_ctx: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(c) };
+    let new_ssl: unsafe extern "C" fn(*mut u8) -> *mut u8 = unsafe { std::mem::transmute(d) };
+    let free_ssl: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(e) };
+    let set_fd: unsafe extern "C" fn(*mut u8, i32) -> i32 = unsafe { std::mem::transmute(f) };
+    let connect: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(g) };
+    let set_verify: unsafe extern "C" fn(*mut u8, i32, unsafe extern "C" fn(i32, *mut u8) -> i32) = unsafe { std::mem::transmute(i) };
+    let load_ca: unsafe extern "C" fn(*mut u8, *const u8, *const u8) -> i32 = unsafe { std::mem::transmute(j) };
+    let set_host: unsafe extern "C" fn(*mut u8, *const u8) -> i32 = unsafe { std::mem::transmute(k) };
+    let ctrl: unsafe extern "C" fn(*mut u8, i32, i64, *mut u8) -> i64 = unsafe { std::mem::transmute(l) };
+    let verify_result: unsafe extern "C" fn(*mut u8) -> i64 = unsafe { std::mem::transmute(n) };
+    let m = unsafe { method() };
+    if m.is_null() { unsafe { dlclose(h); } return 5; }
+    let ctx = unsafe { new_ctx(m) };
+    if ctx.is_null() { unsafe { dlclose(h); } return 5; }
+    unsafe { set_verify(ctx, 1, inventory_callback); }
+    if unsafe { load_ca(ctx, ca.as_ptr(), std::ptr::null()) } != 1 { unsafe { free_ctx(ctx); dlclose(h); } return 5; }
+    let ssl = unsafe { new_ssl(ctx) };
+    if ssl.is_null() { unsafe { free_ctx(ctx); dlclose(h); } return 5; }
+    let ready = unsafe { set_fd(ssl, stream.as_raw_fd()) } == 1 && unsafe { set_host(ssl, host.as_ptr()) } == 1 && unsafe { ctrl(ssl, 55, 0, host.as_ptr() as *mut u8) } == 1;
+    let rc = if ready { unsafe { connect(ssl) } } else { 0 };
+    let trust_error = unsafe { verify_result(ssl) };
+    let v = unsafe { dlsym(h, b"SSL_get_version\0".as_ptr()) };
+    let c = unsafe { dlsym(h, b"SSL_get_current_cipher\0".as_ptr()) };
+    let n = unsafe { dlsym(h, b"SSL_CIPHER_get_name\0".as_ptr()) };
+    let g = unsafe { dlsym(h, b"SSL_group_to_name\0".as_ptr()) };
+    let mut metadata_ok = false;
+    if rc == 1 && !v.is_null() && !c.is_null() && !n.is_null() && !g.is_null() {
+        let version: unsafe extern "C" fn(*const u8) -> *const i8 = unsafe { std::mem::transmute(v) };
+        let cipher: unsafe extern "C" fn(*const u8) -> *const u8 = unsafe { std::mem::transmute(c) };
+        let name: unsafe extern "C" fn(*const u8) -> *const i8 = unsafe { std::mem::transmute(n) };
+        let group: unsafe extern "C" fn(*mut u8, i32) -> *const i8 = unsafe { std::mem::transmute(g) };
+        let vp = unsafe { version(ssl) };
+        let cp = unsafe { cipher(ssl) };
+        let gid = unsafe { ctrl(ssl, 134, 0, std::ptr::null_mut()) } as i32;
+        let gp = if gid > 0 { unsafe { group(ssl, gid) } } else { std::ptr::null() };
+        let np = if cp.is_null() { std::ptr::null() } else { unsafe { name(cp) } };
+        if !vp.is_null() && !np.is_null() && !gp.is_null() {
+            let vs = unsafe { CStr::from_ptr(vp) }.to_str().unwrap();
+            let ns = unsafe { CStr::from_ptr(np) }.to_str().unwrap();
+            let gs = unsafe { CStr::from_ptr(gp) }.to_str().unwrap();
+            println!("fixture metadata: version={} cipher={} group={}", vs, ns, gs);
+            metadata_ok = true;
+        }
+    }
+    let times = if rc == 1 { unsafe { tls_cert_time_mac::peer_not_after(h, ssl) } } else { Err("handshake failed".into()) };
+    let oids = if rc == 1 { unsafe { tls_cert_oid_mac::peer_oids(h, ssl) } } else { Err("handshake failed".into()) };
+    unsafe { free_ssl(ssl); free_ctx(ctx); dlclose(h); }
+    if rc != 1 { return 6; }
+    if !metadata_ok { return 7; }
+    match oids { Ok((p, s)) => println!("fixture certificate: public_key_oid={} signature_oid={}", p, s), Err(_) => return 8 }
+    match times { Ok((display, rfc)) => println!("fixture validity: display={}|rfc={}", display, rfc), Err(e) => { eprintln!("time error: {}", e); return 9; } }
+    println!("fixture handshake complete; verify_error={}", trust_error);
+    0
+}

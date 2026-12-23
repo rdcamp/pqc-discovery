@@ -1,0 +1,94 @@
+// Experimental macOS-only bounded XML event reader; not wired into the CLI.
+// This conservative preflight rejects entity declarations and all doctypes
+// except the exact Nmap simple doctype. The parser is forced to UTF-8,
+// with network access and DTD loading/entity substitution disabled.
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+    fn strlen(s: *const u8) -> usize;
+}
+#[derive(Drop)]
+pub struct Event {
+    pub kind: i32,
+    pub depth: i32,
+    pub name: String,
+    pub empty: bool,
+    pub attrs: Vec<(String, String)>,
+}
+fn copied(p: *const u8) -> String {
+    if p.is_null() { return String::new(); }
+    let bytes = unsafe { std::slice::from_raw_parts(p, strlen(p)) };
+    String::from_utf8_lossy(bytes).to_string()
+}
+pub fn read_events(text: &str) -> Result<Vec<Event>, String> {
+    if text.len() > 16777216 || text.as_bytes().contains(&0) { return Err("invalid XML input size or NUL".into()); }
+    let remainder = text.replace("<!DOCTYPE nmaprun>", "");
+    if remainder.contains("<!DOCTYPE") || remainder.contains("<!ENTITY") {
+        return Err("unsupported XML declaration".into());
+    }
+    let h = unsafe { dlopen(b"/usr/lib/libxml2.2.dylib\0".as_ptr(), 1) };
+    if h.is_null() { return Err("libxml2 unavailable".into()); }
+    let slots = [
+        unsafe { dlsym(h, b"xmlReaderForMemory\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderRead\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderNodeType\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderConstName\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderDepth\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderIsEmptyElement\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderMoveToFirstAttribute\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderMoveToNextAttribute\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderConstValue\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderMoveToElement\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlFreeTextReader\0".as_ptr()) },
+    ];
+    for p in slots { if p.is_null() { unsafe { dlclose(h); } return Err("libxml2 symbol unavailable".into()); } }
+    let make: unsafe extern "C" fn(*const u8, i32, *const u8, *const u8, i32) -> *mut u8 = unsafe { std::mem::transmute(slots[0]) };
+    let read: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(slots[1]) };
+    let kind: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(slots[2]) };
+    let name: unsafe extern "C" fn(*mut u8) -> *const u8 = unsafe { std::mem::transmute(slots[3]) };
+    let depth: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(slots[4]) };
+    let empty: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(slots[5]) };
+    let first: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(slots[6]) };
+    let next: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(slots[7]) };
+    let value: unsafe extern "C" fn(*mut u8) -> *const u8 = unsafe { std::mem::transmute(slots[8]) };
+    let element: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(slots[9]) };
+    let free: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(slots[10]) };
+    // XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING
+    let reader = unsafe { make(text.as_ptr(), text.len() as i32, std::ptr::null(), b"UTF-8\0".as_ptr(), 2048 | 32 | 64) };
+    if reader.is_null() { unsafe { dlclose(h); } return Err("XML reader creation failed".into()); }
+    let mut events = Vec::new();
+    let mut error = String::new();
+    loop {
+        let rc = unsafe { read(reader) };
+        if rc == 0 { break; }
+        if rc < 0 { error = "invalid XML".into(); break; }
+        let k = unsafe { kind(reader) };
+        if k == 5 { error = "entity reference rejected".into(); break; }
+        if k != 1 && k != 15 { continue; }
+        if events.len() >= 200000 { error = "XML event limit exceeded".into(); break; }
+        let d = unsafe { depth(reader) };
+        let n = copied(unsafe { name(reader) });
+        let is_empty = k == 1 && unsafe { empty(reader) } == 1;
+        if d < 0 || d > 64 || n.is_empty() { error = "invalid XML event".into(); break; }
+        let mut attrs = Vec::new();
+        if k == 1 {
+            let mut a = unsafe { first(reader) };
+            while a == 1 {
+                if attrs.len() >= 256 { error = "XML attribute limit exceeded".into(); break; }
+                let key = copied(unsafe { name(reader) });
+                let val = copied(unsafe { value(reader) });
+                if key.is_empty() || key.len() > 65536 || val.len() > 65536 { error = "invalid XML attribute".into(); break; }
+                attrs.push((key, val));
+                a = unsafe { next(reader) };
+            }
+            if a < 0 { error = "XML attribute traversal failed".into(); }
+            unsafe { element(reader); }
+            if !error.is_empty() { break; }
+        }
+        events.push(Event { kind: k, depth: d, name: n, empty: is_empty, attrs });
+    }
+    unsafe { free(reader); dlclose(h); }
+    if !error.is_empty() { return Err(error); }
+    Ok(events)
+}

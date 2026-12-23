@@ -1,0 +1,37 @@
+// Isolated schema fixture only: tools are not implemented here; never expose as a live server.
+use crate::json_parse::Json;
+use crate::mcp_envelope::Envelope;
+use crate::report::json_quote;
+const LIST_RESULT: &str = "{\"tools\":[{\"name\":\"scan_ssh\",\"description\":\"Scan one explicitly authorized SSH endpoint for advertised cryptographic algorithms.\",\"inputSchema\":{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"properties\":{\"target\":{\"description\":\"An explicitly authorized endpoint, formatted as host:port or [IPv6]:port.\",\"type\":\"string\"}},\"required\":[\"target\"],\"type\":\"object\"}},{\"name\":\"scan_tls\",\"description\":\"Scan one explicitly authorized TLS endpoint for cryptographic properties. Makes two connections.\",\"inputSchema\":{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"properties\":{\"target\":{\"description\":\"An explicitly authorized endpoint, formatted as host:port or [IPv6]:port.\",\"type\":\"string\"}},\"required\":[\"target\"],\"type\":\"object\"}}]}";
+
+pub fn handle_list(e: &Envelope) -> Result<Option<String>, String> {
+    if e.method != "tools/list" { return Err("not tools/list".to_string()); }
+    match &e.params {
+        None => {},
+        Some(Json::Object(fields)) => {
+            let mut cursor_seen = false;
+            for (key, value) in fields {
+                if key == "cursor" {
+                    if cursor_seen { return Err("duplicate cursor".to_string()); }
+                    cursor_seen = true;
+                    match value {
+                        Json::Null => {},
+                        Json::Text(_) => return Err("this list is not paginated".to_string()),
+                        _ => return Err("unsupported cursor".to_string()),
+                    }
+                } else { return Err("unsupported list parameter".to_string()); }
+            }
+        },
+        _ => return Err("invalid params".to_string()),
+    }
+    let id = match &e.id {
+        None => return Ok(None),
+        Some(Json::Text(s)) => json_quote(s),
+        Some(Json::Number(n)) => {
+            if n.parse::<i64>().is_err() { return Err("invalid id".to_string()); }
+            n.to_string()
+        },
+        _ => return Err("invalid id".to_string()),
+    };
+    Ok(Some(format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}", id, LIST_RESULT)))
+}

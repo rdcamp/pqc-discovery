@@ -1,0 +1,23 @@
+mod tls_base64;
+mod tls_pem;
+mod tls_env_paths;
+mod tls_dir_read_mac;
+mod tls_single_read_mac;
+mod tls_pinned_env_pem;
+mod tls_native_roots_mac;
+mod tls_root_select_mac;
+fn main() -> u8 {
+    let paths = tls_env_paths::from_env();
+    match tls_root_select_mac::load(&paths) {
+        Ok(roots) => {
+            println!("errors=0");
+            for root in roots {
+                let mut line = String::new();
+                for byte in root { line.push_str(&format!("{:02x}", byte)); }
+                println!("{}", line);
+            }
+            0
+        },
+        Err(e) => { eprintln!("error={}", e); 1 },
+    }
+}

@@ -1,0 +1,17 @@
+// Synthetic local commands only; not a live inventory run.
+mod report;
+mod inventory;
+mod process_mac;
+fn main() -> u8 {
+    let version = inventory::version("ssh", process_mac::run("/bin/echo", &["OpenSSH fixture"], 2000));
+    if let report::Status::Observed = version.status {} else { return 1; }
+    if let Some(value) = version.evidence.get("version") { if value != "OpenSSH fixture" { return 2; } } else { return 3; }
+    let config = inventory::sshd_config(process_mac::run("/bin/sh", &["-c", "printf 'kexalgorithms hybrid\\nciphers chacha\\n'"], 2000));
+    if let report::Status::Observed = config.status {} else { return 4; }
+    if let Some(value) = config.evidence.get("ciphers") { if value != "chacha" { return 5; } } else { return 6; }
+    let missing = inventory::version("ssh", process_mac::run("/not/a/real/program", &[], 2000));
+    if let report::Status::Unknown = missing.status {} else { return 7; }
+    let both = process_mac::run("/bin/sh", &["-c", "i=0; while [ \"$i\" -lt 20000 ]; do printf 'abcd\\n'; printf 'wxyz\\n' >&2; i=$((i+1)); done"], 5000);
+    if let Ok(out) = both { if out.len() != 99999 { return 8; } } else { return 9; }
+    0
+}

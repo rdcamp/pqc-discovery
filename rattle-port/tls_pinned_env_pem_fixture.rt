@@ -1,0 +1,20 @@
+mod tls_base64;
+mod tls_pem;
+mod tls_env_paths;
+mod tls_dir_read_mac;
+mod tls_single_read_mac;
+mod tls_pinned_env_pem;
+fn main() {
+    let paths = tls_env_paths::from_env();
+    match tls_pinned_env_pem::load(&paths) {
+        Ok(certs) => {
+            eprintln!("errors=0");
+            for cert in certs {
+                let mut line = String::new();
+                for byte in cert { line.push_str(&format!("{:02x}", byte)); }
+                println!("{}", line);
+            }
+        },
+        Err(e) => eprintln!("error={}", e),
+    }
+}

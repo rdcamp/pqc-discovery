@@ -1,0 +1,9 @@
+// Experimental resolved-address SSH observation flow. Caller supplies entropy.
+use crate::{endpoint, report, resolver, ssh_resolved_io, ssh_finding};
+pub fn scan_resolved(r: &mut resolver::Resolver, ep: &endpoint::Endpoint, timeout_ms: u64, cookie: &[u8], entropy: &[u8]) -> report::Finding {
+    let label = endpoint::endpoint_label(ep);
+    match ssh_resolved_io::exchange_resolved(r, ep, timeout_ms, cookie, entropy) {
+        Ok((banner, kex, host_keys)) => ssh_finding::observed(label, banner, kex, host_keys),
+        Err(error) => report::Finding::unknown(label, "ssh", error),
+    }
+}

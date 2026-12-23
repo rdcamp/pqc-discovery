@@ -1,0 +1,178 @@
+// CBOM envelope with observed local version, TLS and SSH component mappings.
+use crate::report::{Finding, Report, Status, Priority, json_quote};
+pub fn finding_json(f: &Finding) -> String {
+    let status = match f.status { Status::Observed => "observed", Status::Unknown => "unknown" };
+    let priority = match f.priority { Priority::High => "high", Priority::Review => "review", Priority::Informational => "informational", Priority::Unknown => "unknown" };
+    let mut out = format!("{{\"target\":{},\"probe\":{},\"status\":\"{}\",\"priority\":\"{}\",\"evidence\":{{", json_quote(&f.target), json_quote(&f.probe), status, priority);
+    let mut first = true;
+    for (name, value) in &f.evidence {
+        if !first { out.push(','); }
+        first = false;
+        out.push_str(&format!("{}:{}", json_quote(name), json_quote(value)));
+    }
+    out.push_str(&format!("}},\"recommendation\":{}}}", json_quote(&f.recommendation)));
+    out
+}
+fn property(name: &str, value: &str) -> String {
+    format!("{{\"name\":{},\"value\":{}}}", json_quote(&format!("pqc-discovery:{}", name)), json_quote(value))
+}
+pub fn render_subset(report: &Report, serial: &str, timestamp: &str) -> Result<String, String> {
+    let mut components = String::new();
+    let mut count = 0;
+    for finding in &report.findings {
+        if let Status::Observed = finding.status {
+            match finding.probe.as_str() {
+                "tls" | "tls_hybrid" => {
+                    add_tls(&mut components, &mut count, finding);
+                },
+                "ssh" => add_ssh(&mut components, &mut count, finding),
+                "openssl_version" | "ssh_version" => {
+                    if count > 0 { components.push(','); }
+                    count += 1;
+                    let name = if finding.probe.as_str() == "openssl_version" { "openssl executable" } else { "ssh executable" };
+                    components.push_str(&format!("{{\"type\":\"application\",\"bom-ref\":\"urn:pqc-discovery:component:{}\",\"name\":{},\"properties\":[{},{},{}", count, json_quote(name), property("target", &finding.target), property("probe", &finding.probe), property("observation", "local executable version")));
+                    if let Some(version) = finding.evidence.get("version") { components.push_str(&format!(",{}", property("version-output", version))); }
+                    components.push_str("]}");
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = format!("{{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.7\",\"serialNumber\":{},\"version\":1,\"metadata\":{{\"timestamp\":{},\"tools\":{{\"components\":[{{\"type\":\"application\",\"name\":\"pqc-discovery\",\"version\":\"0.1.0\"}}]}}}},\"components\":[{}],\"properties\":[", json_quote(serial), json_quote(timestamp), components);
+    out.push_str(&property("coverage", "Partial point-in-time inventory; private keys, secrets, tokens, non-TLS certificates, IPsec, and application library usage are not inventoried."));
+    for limitation in &report.limitations { out.push_str(&format!(",{}", property("limitation", limitation))); }
+    for finding in &report.findings { out.push_str(&format!(",{}", property("finding", &finding_json(finding)))); }
+    out.push_str("]}");
+    Ok(out)
+}
+// Render observed SSH advertisements as CBOM assets, without claiming negotiation.
+fn source_properties(f: &Finding, observation: &str) -> String {
+    format!("{},{},{}", property("target", &f.target), property("probe", &f.probe), property("observation", observation))
+}
+fn add_crypto(components: &mut String, count: &mut usize, name: &str, crypto: &str, f: &Finding, observation: &str) -> String {
+    if *count > 0 { components.push(','); }
+    *count += 1;
+    let reference = format!("urn:pqc-discovery:component:{}", count);
+    components.push_str(&format!("{{\"type\":\"cryptographic-asset\",\"bom-ref\":{},\"name\":{},\"cryptoProperties\":{},\"properties\":[{}]}}", json_quote(&reference), json_quote(name), crypto, source_properties(f, observation)));
+    reference
+}
+fn add_ssh_field(components: &mut String, count: &mut usize, related: &mut Vec<String>, f: &Finding, field: &str) {
+    if let Some(list) = f.evidence.get(field) {
+        for name in list.split(',') {
+            if name.is_empty() || name.starts_with("ext-info-") || name.starts_with("kex-strict-") { continue; }
+            let reference = add_crypto(components, count, name, "{\"assetType\":\"algorithm\"}", f, field);
+            related.push(format!("{{\"type\":\"algorithm\",\"ref\":{}}}", json_quote(&reference)));
+            if field == "advertised_key_exchange" && (name == "mlkem768x25519-sha256" || name == "mlkem768x25519-sha256@openssh.com") {
+                let classical = add_crypto(components, count, "X25519", "{\"assetType\":\"algorithm\",\"algorithmProperties\":{\"primitive\":\"key-agree\"}}", f, "part of advertised SSH hybrid key exchange; not negotiated");
+                related.push(format!("{{\"type\":\"algorithm\",\"ref\":{}}}", json_quote(&classical)));
+                let pq = add_crypto(components, count, "ML-KEM-768", "{\"assetType\":\"algorithm\",\"algorithmProperties\":{\"primitive\":\"kem\"}}", f, "part of advertised SSH hybrid key exchange; not negotiated");
+                related.push(format!("{{\"type\":\"algorithm\",\"ref\":{}}}", json_quote(&pq)));
+            }
+        }
+    }
+}
+fn add_ssh(components: &mut String, count: &mut usize, f: &Finding) {
+    let mut related: Vec<String> = Vec::new();
+    add_ssh_field(components, count, &mut related, f, "advertised_key_exchange");
+    add_ssh_field(components, count, &mut related, f, "advertised_host_key_algorithms");
+    let mut protocol = String::from("{\"type\":\"ssh\"");
+    if let Some(banner) = f.evidence.get("server_identification") {
+        if let Some(rest) = banner.strip_prefix("SSH-") {
+            if let Some(version) = rest.split('-').next() { protocol.push_str(&format!(",\"version\":{}", json_quote(version))); }
+        }
+    }
+    if !related.is_empty() { protocol.push_str(&format!(",\"relatedCryptographicAssets\":[{}]", related.join(","))); }
+    protocol.push('}');
+    let crypto = format!("{{\"assetType\":\"protocol\",\"protocolProperties\":{}}}", protocol);
+    add_crypto(components, count, &format!("SSH endpoint {}", f.target), &crypto, f, "server advertisement; not negotiated");
+}
+// TLS component mapping from supplied finding evidence.
+fn add_algorithm(components: &mut String, count: &mut usize, name: &str, primitive: &str, f: &Finding, observation: &str) -> String {
+    let mut crypto = String::from("{\"assetType\":\"algorithm\"");
+    if !primitive.is_empty() { crypto.push_str(&format!(",\"algorithmProperties\":{{\"primitive\":{}}}", json_quote(primitive))); }
+    crypto.push('}');
+    add_crypto(components, count, name, &crypto, f, observation)
+}
+fn add_related(related: &mut Vec<String>, kind: &str, reference: &str) {
+    related.push(format!("{{\"type\":{},\"ref\":{}}}", json_quote(kind), json_quote(reference)));
+}
+fn add_tls(components: &mut String, count: &mut usize, f: &Finding) {
+    let mut related: Vec<String> = Vec::new();
+    let mut cipher_refs: Vec<String> = Vec::new();
+    if let Some(suite) = f.evidence.get("cipher_suite") {
+        let (cipher, hash) = match suite.as_str() {
+            "TLS13_AES_128_GCM_SHA256" => ("AES-128-GCM", "SHA-256"),
+            "TLS13_AES_256_GCM_SHA384" => ("AES-256-GCM", "SHA-384"),
+            "TLS13_CHACHA20_POLY1305_SHA256" => ("ChaCha20-Poly1305", "SHA-256"),
+            _ => ("", ""),
+        };
+        if !cipher.is_empty() {
+            cipher_refs.push(json_quote(&add_algorithm(components, count, cipher, "ae", f, "negotiated cipher suite")));
+            cipher_refs.push(json_quote(&add_algorithm(components, count, hash, "hash", f, "negotiated cipher suite")));
+        }
+    }
+    if let Some(group) = f.evidence.get("key_exchange") {
+        let reference = add_algorithm(components, count, group, "", f, "negotiated TLS group");
+        add_related(&mut related, "algorithm", &reference);
+        if group == "X25519MLKEM768" {
+            let a = add_algorithm(components, count, "X25519", "key-agree", f, "part of negotiated hybrid TLS group");
+            add_related(&mut related, "algorithm", &a);
+            let b = add_algorithm(components, count, "ML-KEM-768", "kem", f, "part of negotiated hybrid TLS group");
+            add_related(&mut related, "algorithm", &b);
+        }
+    }
+    if let Some(subject) = f.evidence.get("certificate_subject") { add_tls_certificate(components, count, &mut related, f, subject); }
+    let mut protocol = String::from("{\"type\":\"tls\"");
+    if let Some(version) = f.evidence.get("protocol") {
+        let display = match version.as_str() { "TLSv1_2" => "1.2", "TLSv1_3" => "1.3", _ => version.as_str() };
+        protocol.push_str(&format!(",\"version\":{}", json_quote(display)));
+    }
+    if let Some(suite) = f.evidence.get("cipher_suite") {
+        let display = match suite.as_str() {
+            "TLS13_AES_128_GCM_SHA256" => "TLS_AES_128_GCM_SHA256",
+            "TLS13_AES_256_GCM_SHA384" => "TLS_AES_256_GCM_SHA384",
+            "TLS13_CHACHA20_POLY1305_SHA256" => "TLS_CHACHA20_POLY1305_SHA256",
+            _ => suite.as_str(),
+        };
+        let mut item = format!("{{\"name\":{}", json_quote(display));
+        if !cipher_refs.is_empty() { item.push_str(&format!(",\"algorithms\":[{}]", cipher_refs.join(","))); }
+        if let Some(group) = f.evidence.get("key_exchange") { item.push_str(&format!(",\"tlsGroups\":[{}]", json_quote(group))); }
+        item.push('}');
+        protocol.push_str(&format!(",\"cipherSuites\":[{}]", item));
+    }
+    if !related.is_empty() { protocol.push_str(&format!(",\"relatedCryptographicAssets\":[{}]", related.join(","))); }
+    protocol.push('}');
+    let crypto = format!("{{\"assetType\":\"protocol\",\"protocolProperties\":{}}}", protocol);
+    add_crypto(components, count, &format!("TLS endpoint {} ({})", f.target, f.probe), &crypto, f, "negotiated connection");
+}
+fn add_cert_algorithm(components: &mut String, count: &mut usize, f: &Finding, name: &str, oid_key: &str, primitive: &str, observation: &str) -> String {
+    let mut display = name;
+    if name == "unrecognized; inspect the OID" {
+        if let Some(oid) = f.evidence.get(oid_key) { display = oid.as_str(); }
+    }
+    let mut crypto = String::from("{\"assetType\":\"algorithm\"");
+    if !primitive.is_empty() { crypto.push_str(&format!(",\"algorithmProperties\":{{\"primitive\":{}}}", json_quote(primitive))); }
+    if let Some(oid) = f.evidence.get(oid_key) { crypto.push_str(&format!(",\"oid\":{}", json_quote(oid))); }
+    crypto.push('}');
+    add_crypto(components, count, display, &crypto, f, observation)
+}
+fn add_tls_certificate(components: &mut String, count: &mut usize, related: &mut Vec<String>, f: &Finding, subject: &str) {
+    let mut cert_related: Vec<String> = Vec::new();
+    if let Some(name) = f.evidence.get("certificate_public_key_algorithm") {
+        let algorithm = add_cert_algorithm(components, count, f, name, "certificate_public_key_algorithm_oid", "", "presented leaf certificate public key");
+        let key_crypto = format!("{{\"assetType\":\"related-crypto-material\",\"relatedCryptoMaterialProperties\":{{\"type\":\"public-key\",\"relatedCryptographicAssets\":[{{\"type\":\"algorithm\",\"ref\":{}}}]}}}}", json_quote(&algorithm));
+        let key = add_crypto(components, count, &format!("Public key in leaf certificate for {}", f.target), &key_crypto, f, "presented leaf certificate public key metadata");
+        add_related(&mut cert_related, "publicKey", &key);
+    }
+    if let Some(name) = f.evidence.get("certificate_signature_algorithm") {
+        let signature = add_cert_algorithm(components, count, f, name, "certificate_signature_algorithm_oid", "signature", "issuer signature on presented leaf certificate");
+        add_related(&mut cert_related, "algorithm", &signature);
+    }
+    let mut props = format!("{{\"subjectName\":{}", json_quote(subject));
+    if let Some(issuer) = f.evidence.get("certificate_issuer") { props.push_str(&format!(",\"issuerName\":{}", json_quote(issuer))); }
+    if let Some(after) = f.evidence.get("certificate_not_after_rfc3339") { props.push_str(&format!(",\"notValidAfter\":{}", json_quote(after))); }
+    props.push_str(&format!(",\"certificateFormat\":\"X.509\",\"relatedCryptographicAssets\":[{}]}}", cert_related.join(",")));
+    let crypto = format!("{{\"assetType\":\"certificate\",\"certificateProperties\":{}}}", props);
+    let certificate = add_crypto(components, count, &format!("TLS leaf certificate: {}", subject), &crypto, f, "presented leaf certificate");
+    add_related(related, "certificate", &certificate);
+}

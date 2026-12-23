@@ -1,0 +1,25 @@
+mod endpoint;
+mod cidr;
+mod target_set;
+mod cli_args_test;
+mod input;
+mod target_collect;
+fn main() -> u8 {
+    let args = vec!["pqc".into(), "--max-targets=3".into(), "--tls=192.0.2.1:443".into(), "--targets=rattle-port/target_fixture.txt".into()];
+    let cli = match cli_args_test::parse_args(&args) { Ok(cli) => cli, Err(_) => return 1 };
+    let targets = match target_collect::collect(&cli) { Ok(t) => t, Err(_) => return 2 };
+    if targets.tls.len() != 2 || targets.ssh.len() != 1 || targets.tls[0].host != "192.0.2.1" || targets.tls[1].host != "192.0.2.2" || targets.ssh[0].host != "2001:db8::1" { return 3; }
+    let args = vec!["pqc".into(), "--targets=-".into(), "--targets=-".into()];
+    let cli = cli_args_test::parse_args(&args).unwrap();
+    if target_collect::collect(&cli).is_ok() { return 4; }
+    let args = vec!["pqc".into(), "--nmap-xml=fake.xml".into()];
+    let cli = cli_args_test::parse_args(&args).unwrap();
+    if target_collect::collect(&cli).is_ok() { return 5; }
+    let args = vec!["pqc".into(), "--targets=rattle-port/does-not-exist.fixture".into()];
+    let cli = cli_args_test::parse_args(&args).unwrap();
+    if target_collect::collect(&cli).is_ok() { return 6; }
+    let args = vec!["pqc".into(), "--tls=bad".into()];
+    let cli = cli_args_test::parse_args(&args).unwrap();
+    if target_collect::collect(&cli).is_ok() { return 7; }
+    0
+}

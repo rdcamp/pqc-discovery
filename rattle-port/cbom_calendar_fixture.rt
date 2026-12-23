@@ -1,0 +1,7 @@
+mod cbom_metadata;
+fn main() {
+    for day in 0..146097 {
+        let seconds = 951868800i64 + (day as i64) * 86400;
+        println!("{}", cbom_metadata::timestamp_from_unix(seconds, 0).unwrap());
+    }
+}

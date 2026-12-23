@@ -1,0 +1,34 @@
+// Isolated bounded file reader. Not a trust loader or authentication path.
+use std::fs::File;
+use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::io::FromRawFd;
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+struct Library(*mut u8);
+impl Drop for Library { fn drop(&mut self) { unsafe { dlclose(self.0); } } }
+pub fn read_file(path: &std::ffi::OsStr, limit: usize) -> Result<Vec<u8>, String> {
+    if limit > 16 * 1024 * 1024 { return Err("invalid limit".into()); }
+    let mut bytes = path.as_bytes().to_vec();
+    if bytes.is_empty() || bytes.contains(&0) { return Err("invalid path".into()); }
+    bytes.push(0);
+    let h = unsafe { dlopen(b"/usr/lib/libSystem.B.dylib\0".as_ptr(), 1) };
+    if h.is_null() { return Err("library unavailable".into()); }
+    let _lib = Library(h);
+    if !unsafe { crate::tls_dir_read_mac::supported_host(h) } { return Err("unsupported platform".into()); }
+    let sym = unsafe { dlsym(h, b"open\0".as_ptr()) };
+    if sym.is_null() { return Err("open unavailable".into()); }
+    let open: unsafe extern "C" fn(*const u8, i32) -> i32 = unsafe { std::mem::transmute(sym) };
+    // Darwin O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK. No create flag.
+    let fd = unsafe { open(bytes.as_ptr(), 0x21000004) };
+    if fd < 0 { return Err("open rejected".into()); }
+    let file = unsafe { File::from_raw_fd(fd) };
+    if !file.metadata().map_err(|e| format!("metadata: {}", e))?.is_file() { return Err("not a regular file".into()); }
+    let mut data = Vec::new();
+    file.take((limit + 1) as u64).read_to_end(&mut data).map_err(|e| format!("read: {}", e))?;
+    if data.len() > limit { return Err("too large".into()); }
+    Ok(data)
+}

@@ -1,0 +1,30 @@
+// Normalized synthetic inputs only; no trust APIs or TLS connections.
+// Mirrors security-framework 3.7 and rustls-native-certs 0.8 selection.
+fn effective(s: &[(Option<&str>, Option<i64>)]) -> Option<i64> {
+    for (policy, result) in s {
+        if let Some(name) = policy {
+            if *name == "sslServer" {} else { continue; }
+        }
+        let value = result.unwrap_or(1);
+        if value == 1 || value == 2 || value == 3 { return Some(value); }
+    }
+    None
+}
+fn candidate(s: &[(Option<&str>, Option<i64>)]) -> i64 { effective(s).unwrap_or(1) }
+fn selected(user: Option<i64>, admin: Option<i64>, system: Option<i64>) -> Option<i64> { user.or(admin).or(system) }
+fn trusted(v: i64) -> bool { v == 1 || v == 2 }
+fn check(b: bool) { if b == false { std::process::exit(1); } }
+fn main() {
+    check(effective(&[]) == None);
+    check(candidate(&[]) == 1);
+    check(candidate(&[(None, None)]) == 1);
+    check(candidate(&[(Some("sslClient"), Some(3))]) == 1);
+    check(candidate(&[(Some("sslServer"), Some(3))]) == 3);
+    check(candidate(&[(None, Some(0)), (None, Some(4)), (None, Some(2))]) == 2);
+    check(candidate(&[(None, Some(99)), (None, Some(3)), (None, Some(1))]) == 3);
+    check(candidate(&[(Some("sslClient"), Some(3)), (Some("sslServer"), None)]) == 1);
+    check(selected(Some(3), Some(1), Some(2)) == Some(3));
+    check(selected(None, Some(2), Some(3)) == Some(2));
+    check(selected(None, None, None) == None);
+    check(trusted(1) && trusted(2) && trusted(3) == false);
+}

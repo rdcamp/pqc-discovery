@@ -1,0 +1,19 @@
+// Local test double only; no TLS or certificate parsing.
+mod input;
+mod tls_owner_mac;
+mod tls_der_store_mac;
+fn exercise(path: &str, mode: &str, expected: &str) {
+    let mut owner = unsafe { tls_owner_mac::Owner::open_path(path).unwrap() };
+    if mode == "ssl" { assert!(owner.create_ssl().is_ok()); }
+    let roots: Vec<Vec<u8>> = if mode == "empty_list" { vec![] } else if mode == "empty_der" { vec![vec![]] } else if mode == "large" { vec![vec![0u8; 1048577]] } else { vec![vec![1u8, 2u8], vec![3u8, 4u8]] };
+    let result = unsafe { tls_der_store_mac::add_der_roots(&mut owner, &roots) };
+    match result { Ok(()) => assert_eq!(expected, "ok"), Err(e) => assert_eq!(e.as_str(), expected) }
+}
+fn main() -> u8 {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() != 6 { return 2; }
+    exercise(&args[1], &args[2], &args[3]);
+    let events = input::read_file(&args[4]).unwrap();
+    assert_eq!(events.as_str(), args[5].as_str());
+    0
+}

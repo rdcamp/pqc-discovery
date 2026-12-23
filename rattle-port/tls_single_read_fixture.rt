@@ -1,0 +1,18 @@
+mod tls_dir_read_mac;
+mod tls_single_read_mac;
+fn run() -> Result<usize, String> {
+    let path = std::env::args_os().nth(1).ok_or("missing path")?;
+    Ok(tls_single_read_mac::read_file(path.as_os_str(), 1024)?.len())
+}
+fn main() {
+    if std::env::args_os().nth(2).is_some() {
+        let first = run();
+        for _ in 0..256 { if run() != first { println!("repeat mismatch"); return; } }
+        println!("repeat stable");
+        return;
+    }
+    match run() {
+        Ok(n) => println!("opened {}", n),
+        Err(e) => println!("rejected: {}", e),
+    }
+}

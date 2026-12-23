@@ -1,0 +1,137 @@
+// Bounded JSON parser experiment. Not yet wired into the MCP entry point.
+#[derive(Drop)]
+pub enum Json { Null, Bool(bool), Number(String), Text(String), Array(Vec<Json>), Object(Vec<(String, Json)>) }
+#[derive(Drop)]
+struct Parser { input: String, pos: usize, nodes: usize }
+impl Parser {
+    fn byte(&self) -> u8 { if self.pos < self.input.len() { self.input.as_bytes()[self.pos] } else { 0 } }
+    fn ws(&mut self) { while self.byte() == 32 || self.byte() == 9 || self.byte() == 10 || self.byte() == 13 { self.pos += 1; } }
+    fn word(&mut self, w: &str) -> bool {
+        if self.input[self.pos..].starts_with(w) { self.pos += w.len(); true } else { false }
+    }
+    fn hex4(&mut self) -> Result<u32, String> {
+        let mut n: u32 = 0;
+        for _ in 0..4 {
+            let c = self.byte();
+            let d = if c >= 48 && c <= 57 { (c - 48) as u32 } else if c >= 65 && c <= 70 { (c - 65 + 10) as u32 } else if c >= 97 && c <= 102 { (c - 97 + 10) as u32 } else { return Err("invalid unicode escape".to_string()); };
+            self.pos += 1;
+            n = n * 16 + d;
+        }
+        Ok(n)
+    }
+    fn string(&mut self) -> Result<String, String> {
+        if self.byte() != 34 { return Err("expected string".to_string()); }
+        self.pos += 1;
+        let mut out = String::new();
+        loop {
+            let c = self.byte();
+            if c == 34 { self.pos += 1; return Ok(out); }
+            if c < 32 { return Err("unescaped control or end of string".to_string()); }
+            if c == 92 {
+                self.pos += 1;
+                let e = self.byte();
+                self.pos += 1;
+                if e == 34 || e == 92 || e == 47 { out.push(e as char); }
+                else if e == 98 { out.push(8 as char); }
+                else if e == 102 { out.push(12 as char); }
+                else if e == 110 { out.push(10 as char); }
+                else if e == 114 { out.push(13 as char); }
+                else if e == 116 { out.push(9 as char); }
+                else if e == 117 {
+                    let mut cp = self.hex4()?;
+                    if cp >= 0xd800 && cp <= 0xdbff {
+                        if self.byte() != 92 { return Err("missing low surrogate".to_string()); }
+                        self.pos += 1;
+                        if self.byte() != 117 { return Err("missing low surrogate".to_string()); }
+                        self.pos += 1;
+                        let low = self.hex4()?;
+                        if low < 0xdc00 || low > 0xdfff { return Err("invalid low surrogate".to_string()); }
+                        cp = 0x10000 + (cp - 0xd800) * 1024 + (low - 0xdc00);
+                    } else if cp >= 0xdc00 && cp <= 0xdfff { return Err("unpaired low surrogate".to_string()); }
+                    out.push(char::from_u32(cp).ok_or("invalid codepoint".to_string())?);
+                } else { return Err("invalid escape".to_string()); }
+            } else {
+                let ch = self.input[self.pos..].chars().next().ok_or("end of string".to_string())?;
+                self.pos += ch.len_utf8();
+                out.push(ch);
+            }
+        }
+    }
+    fn number(&mut self) -> Result<Json, String> {
+        let start = self.pos;
+        if self.byte() == 45 { self.pos += 1; }
+        if self.byte() == 48 { self.pos += 1; }
+        else if self.byte() >= 49 && self.byte() <= 57 {
+            while self.byte() >= 48 && self.byte() <= 57 { self.pos += 1; }
+        } else { return Err("invalid number".to_string()); }
+        if self.byte() == 46 {
+            self.pos += 1;
+            if self.byte() < 48 || self.byte() > 57 { return Err("invalid fraction".to_string()); }
+            while self.byte() >= 48 && self.byte() <= 57 { self.pos += 1; }
+        }
+        if self.byte() == 101 || self.byte() == 69 {
+            self.pos += 1;
+            if self.byte() == 43 || self.byte() == 45 { self.pos += 1; }
+            if self.byte() < 48 || self.byte() > 57 { return Err("invalid exponent".to_string()); }
+            while self.byte() >= 48 && self.byte() <= 57 { self.pos += 1; }
+        }
+        let raw = self.input[start..self.pos].to_string();
+        match raw.parse::<f64>() {
+            Ok(n) => if !n.is_finite() { return Err("number out of range".to_string()); },
+            Err(_) => return Err("invalid number".to_string()),
+        }
+        Ok(Json::Number(raw))
+    }
+    fn value(&mut self, depth: usize) -> Result<Json, String> {
+        if depth > 64 || self.nodes >= 10000 { return Err("JSON limit exceeded".to_string()); }
+        self.nodes += 1;
+        self.ws();
+        let c = self.byte();
+        if c == 110 && self.word("null") { return Ok(Json::Null); }
+        if c == 116 && self.word("true") { return Ok(Json::Bool(true)); }
+        if c == 102 && self.word("false") { return Ok(Json::Bool(false)); }
+        if c == 34 { return Ok(Json::Text(self.string()?)); }
+        if c == 45 || (c >= 48 && c <= 57) { return self.number(); }
+        if c == 91 {
+            self.pos += 1;
+            self.ws();
+            let mut values = Vec::new();
+            if self.byte() == 93 { self.pos += 1; return Ok(Json::Array(values)); }
+            loop {
+                values.push(self.value(depth + 1)?);
+                self.ws();
+                if self.byte() == 93 { self.pos += 1; return Ok(Json::Array(values)); }
+                if self.byte() != 44 { return Err("expected comma or ]".to_string()); }
+                self.pos += 1;
+            }
+        }
+        if c == 123 {
+            self.pos += 1;
+            self.ws();
+            let mut pairs = Vec::new();
+            if self.byte() == 125 { self.pos += 1; return Ok(Json::Object(pairs)); }
+            loop {
+                self.ws();
+                let key = self.string()?;
+                self.ws();
+                if self.byte() != 58 { return Err("expected colon".to_string()); }
+                self.pos += 1;
+                let value = self.value(depth + 1)?;
+                pairs.push((key, value));
+                self.ws();
+                if self.byte() == 125 { self.pos += 1; return Ok(Json::Object(pairs)); }
+                if self.byte() != 44 { return Err("expected comma or }".to_string()); }
+                self.pos += 1;
+            }
+        }
+        Err("expected JSON value".to_string())
+    }
+}
+pub fn parse_json(input: &str) -> Result<Json, String> {
+    if input.len() > 1048576 { return Err("JSON input too large".to_string()); }
+    let mut parser = Parser { input: input.to_string(), pos: 0, nodes: 0 };
+    let value = parser.value(0)?;
+    parser.ws();
+    if parser.pos != parser.input.len() { return Err("trailing JSON data".to_string()); }
+    Ok(value)
+}

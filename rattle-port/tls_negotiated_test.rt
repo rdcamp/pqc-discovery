@@ -1,0 +1,24 @@
+// Pure normalization checks; no network or OpenSSL calls.
+mod tls_negotiated_mac;
+fn main() {
+    let (_, _, g) = tls_negotiated_mac::normalize("TLSv1.3", "TLS_AES_256_GCM_SHA384", "x25519").unwrap();
+    assert_eq!(g.as_str(), "X25519");
+    let (_, _, g) = tls_negotiated_mac::normalize("TLSv1.3", "TLS_AES_128_GCM_SHA256", "secp256r1").unwrap();
+    assert_eq!(g.as_str(), "secp256r1");
+    let (_, _, g) = tls_negotiated_mac::normalize("TLSv1.3", "TLS_CHACHA20_POLY1305_SHA256", "secp384r1").unwrap();
+    assert_eq!(g.as_str(), "secp384r1");
+    let (v, c, g) = tls_negotiated_mac::normalize("TLSv1.2", "ECDHE-ECDSA-AES256-GCM-SHA384", "x25519").unwrap();
+    assert_eq!(v.as_str(), "TLSv1_2");
+    assert_eq!(c.as_str(), "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384");
+    assert_eq!(g.as_str(), "X25519");
+    let (_, c, _) = tls_negotiated_mac::normalize("TLSv1.2", "ECDHE-ECDSA-AES128-GCM-SHA256", "x25519").unwrap();
+    assert_eq!(c.as_str(), "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256");
+    assert!(tls_negotiated_mac::normalize("TLSv1.3", "ECDHE-ECDSA-AES128-GCM-SHA256", "x25519").is_err());
+    let (_, c, _) = tls_negotiated_mac::normalize("TLSv1.2", "ECDHE-ECDSA-CHACHA20-POLY1305", "x25519").unwrap();
+    assert_eq!(c.as_str(), "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256");
+    assert!(tls_negotiated_mac::normalize("TLSv1.3", "ECDHE-ECDSA-CHACHA20-POLY1305", "x25519").is_err());
+    assert!(tls_negotiated_mac::normalize("TLSv1.2", "ECDHE-ECDSA-AES256-GCM-SHA384", "X25519MLKEM768").is_err());
+    assert!(tls_negotiated_mac::normalize("TLSv1.2", "TLS_AES_256_GCM_SHA384", "X25519").is_err());
+    assert!(tls_negotiated_mac::normalize("TLSv1.3", "unknown", "X25519").is_err());
+    assert!(tls_negotiated_mac::normalize("TLSv1.3", "TLS_AES_256_GCM_SHA384", "unknown").is_err());
+}

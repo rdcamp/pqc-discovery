@@ -1,0 +1,36 @@
+// Experimental deadline wrapper for an already connected stream; no DNS or connect.
+use std::io::{self, Read, Write};
+use std::net::TcpStream;
+use std::time::{Duration, Instant};
+use crate::ssh_exchange_io;
+#[derive(Drop)]
+struct DeadlineIo { stream: TcpStream, start: Instant, timeout_ms: u64 }
+impl DeadlineIo {
+    fn remaining(&self) -> io::Result<Duration> {
+        let elapsed = self.start.elapsed().as_millis();
+        if elapsed >= self.timeout_ms as u128 { return Err(io::Error::new(io::ErrorKind::TimedOut, "operation timed out")); }
+        Ok(Duration::from_millis(self.timeout_ms - elapsed as u64))
+    }
+}
+impl Read for DeadlineIo {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let remaining = self.remaining()?;
+        self.stream.set_read_timeout(Some(remaining))?;
+        self.stream.read(buf)
+    }
+}
+impl Write for DeadlineIo {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let remaining = self.remaining()?;
+        self.stream.set_write_timeout(Some(remaining))?;
+        self.stream.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> { self.stream.flush() }
+}
+pub fn exchange_from(stream: TcpStream, start: Instant, timeout_ms: u64, cookie: &[u8], entropy: &[u8]) -> Result<(String, Vec<String>, Vec<String>), String> {
+    let write_stream = match stream.try_clone() { Ok(v) => v, Err(e) => return Err(format!("clone stream: {}", e)) };
+    let mut reader = DeadlineIo { stream, start, timeout_ms };
+    let mut writer = DeadlineIo { stream: write_stream, start, timeout_ms };
+    ssh_exchange_io::exchange(&mut reader, &mut writer, cookie, entropy)
+}
+pub fn exchange(stream: TcpStream, timeout_ms: u64, cookie: &[u8], entropy: &[u8]) -> Result<(String, Vec<String>, Vec<String>), String> { exchange_from(stream, Instant::now(), timeout_ms, cookie, entropy) }

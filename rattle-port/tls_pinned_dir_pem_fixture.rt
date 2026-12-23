@@ -1,0 +1,18 @@
+mod tls_base64;
+mod tls_pem;
+mod tls_dir_read_mac;
+mod tls_pinned_dir_pem;
+fn main() {
+    let path = match std::env::args_os().nth(1) { Some(p) => p, None => { eprintln!("error=missing directory"); return; } };
+    match tls_pinned_dir_pem::load(path.as_os_str()) {
+        Ok(certs) => {
+            eprintln!("errors=0");
+            for cert in certs {
+                let mut line = String::new();
+                for byte in cert { line.push_str(&format!("{:02x}", byte)); }
+                println!("{}", line);
+            }
+        },
+        Err(e) => eprintln!("error={}", e),
+    }
+}

@@ -1,0 +1,50 @@
+// Isolated macOS diagnostic. Not integrated into TLS or a trust loader.
+use std::fs::File;
+use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::io::FromRawFd;
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+struct Library(*mut u8);
+impl Drop for Library {
+    fn drop(&mut self) { unsafe { dlclose(self.0); } }
+}
+fn run() -> Result<usize, String> {
+    let path = std::env::args_os().nth(1).ok_or("missing path")?;
+    let mut bytes = path.as_os_str().as_bytes().to_vec();
+    if bytes.is_empty() || bytes.contains(&0) { return Err("invalid path".into()); }
+    bytes.push(0);
+    let h = unsafe { dlopen(b"/usr/lib/libSystem.B.dylib\0".as_ptr(), 1) };
+    if h.is_null() { return Err("library unavailable".into()); }
+    let lib = Library(h);
+    let sym = unsafe { dlsym(lib.0, b"open\0".as_ptr()) };
+    if sym.is_null() { return Err("open unavailable".into()); }
+    let open_fn: unsafe extern "C" fn(*const u8, i32) -> i32 = unsafe { std::mem::transmute(sym) };
+    // Darwin O_RDONLY | O_NOFOLLOW | O_NONBLOCK; only the final component.
+    let fd = unsafe { open_fn(bytes.as_ptr(), 0x104) };
+    if fd < 0 { return Err("open rejected".into()); }
+    let file = unsafe { File::from_raw_fd(fd) };
+    let meta = file.metadata().map_err(|e| format!("metadata: {}", e))?;
+    if !meta.is_file() { return Err("not a regular file".into()); }
+    let mut data = Vec::new();
+    file.take(1025).read_to_end(&mut data).map_err(|e| format!("read: {}", e))?;
+    if data.len() > 1024 { return Err("too large".into()); }
+    Ok(data.len())
+}
+fn main() {
+    if std::env::args_os().nth(2).is_some() {
+        let first = run();
+        for _ in 0..256 {
+            if run() != first { println!("repeat mismatch"); return; }
+        }
+        println!("repeat stable");
+        return;
+    }
+    match run() {
+        Ok(n) => println!("opened {}", n),
+        Err(e) => println!("rejected: {}", e),
+    }
+}

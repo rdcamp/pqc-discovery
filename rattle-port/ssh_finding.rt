@@ -1,0 +1,15 @@
+// SSH observation mapping; no network access.
+use crate::report;
+use crate::ssh_kex;
+use std::collections::BTreeMap;
+pub fn observed(target: String, banner: String, kex: Vec<String>, host_keys: Vec<String>) -> report::Finding {
+    let hybrid = kex.iter().any(|name| ssh_kex::is_hybrid(name));
+    let recommendation = if hybrid { "A hybrid key-exchange algorithm was advertised. Verify client negotiation and assess host-key signatures separately." } else { "No recognized hybrid key exchange was advertised. Check server and client upgrade options, especially for long-lived sensitive data." };
+    let mut evidence = BTreeMap::new();
+    evidence.insert("server_identification".into(), banner);
+    evidence.insert("advertised_key_exchange".into(), kex.join(","));
+    evidence.insert("advertised_host_key_algorithms".into(), host_keys.join(","));
+    evidence.insert("recognized_hybrid_advertised".into(), hybrid.to_string());
+    report::Finding { target, probe: "ssh".into(), status: report::Status::Observed, priority: if hybrid { report::Priority::Review } else { report::Priority::High }, evidence, recommendation: recommendation.into() }
+}
+

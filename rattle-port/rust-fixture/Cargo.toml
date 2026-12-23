@@ -1,0 +1,119 @@
+[package]
+name = "report-differential-fixture"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+x509-parser = "0.18"
+ipnet = "2"
+quick-xml = { version = "0.38", features = ["serialize"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+getrandom = "0.3"
+time = { version = "0.3", features = ["formatting"] }
+uuid = "1"
+
+[[bin]]
+name = "report-fixture"
+path = "main.rs"
+[[bin]]
+name = "cbom-fixture"
+path = "cbom_fixture.rs"
+[[bin]]
+name = "cbom-ssh-fixture"
+path = "cbom_ssh_fixture.rs"
+[[bin]]
+name = "cbom-tls-fixture"
+path = "cbom_tls_fixture.rs"
+[dependencies.tokio]
+version = "1"
+features = ["macros", "rt", "process", "time", "net", "io-util"]
+[[bin]]
+name = "inventory-fixture"
+path = "inventory_fixture.rs"
+[[bin]]
+name = "cbom-uuid-fixture"
+path = "cbom_uuid_fixture.rs"
+[[bin]]
+name = "cbom-time-fixture"
+path = "cbom_time_fixture.rs"
+[[bin]]
+name = "cbom-calendar-fixture"
+path = "cbom_calendar_fixture.rs"
+[[bin]]
+name = "json-diff-fixture"
+path = "json_diff_fixture.rs"
+[[bin]]
+name = "report-text-diff"
+path = "report_text_diff.rs"
+
+[[bin]]
+name = "nmap-fixture"
+path = "nmap_fixture.rs"
+
+[dependencies.rustls]
+version = "0.23"
+default-features = false
+features = ["aws_lc_rs", "std", "tls12"]
+
+[dependencies.rcgen]
+version = "0.14"
+
+[[bin]]
+name = "tls-loopback-server"
+path = "tls_loopback_server.rs"
+
+[[bin]]
+name = "ssh-scan-fixture"
+path = "ssh_scan_fixture.rs"
+
+[[bin]]
+name = "ssh-cli-fixture"
+path = "ssh_cli_fixture.rs"
+
+[[bin]]
+name = "ssh-local-cli-fixture"
+path = "ssh_local_cli_fixture.rs"
+
+[[bin]]
+name = "tls-identity-client"
+path = "tls_identity_client.rs"
+[dependencies.rustls-native-certs]
+version = "0.8"
+[dependencies.rustls-pemfile]
+version = "2"
+[dependencies.tokio-rustls]
+version = "0.26"
+default-features = false
+features = ["aws_lc_rs", "tls12"]
+[[bin]]
+name = "tls-inventory-client"
+path = "tls_inventory_client.rs"
+
+[[bin]]
+name = "json-parse-oracle"
+path = "json_parse_oracle.rs"
+[[bin]]
+name = "nmap-stdin"
+path = "nmap_stdin.rs"
+
+[[bin]]
+name = "ssh-xml-cli-fixture"
+path = "ssh_xml_cli_fixture.rs"
+
+[[bin]]
+name = "tls-ca-reference"
+path = "tls_ca_reference.rs"
+
+[[bin]]
+name = "ssh-mcp-probe"
+path = "ssh_mcp_probe.rs"
+
+[[bin]]
+name = "native-roots-reference"
+path = "native_roots_reference.rs"
+
+[[bin]]
+name = "tls-inventory-env-client"
+path = "tls_inventory_env_client.rs"

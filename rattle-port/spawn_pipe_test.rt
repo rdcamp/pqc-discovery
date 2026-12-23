@@ -1,0 +1,37 @@
+// Local capability check: one short stdout pipe; not a general runner.
+unsafe extern "C" {
+    fn pipe(fds: *mut i32) -> i32;
+    fn close(fd: i32) -> i32;
+    fn read(fd: i32, buf: *mut u8, count: usize) -> isize;
+    fn posix_spawn_file_actions_init(actions: *mut *mut u8) -> i32;
+    fn posix_spawn_file_actions_adddup2(actions: *mut *mut u8, fd: i32, newfd: i32) -> i32;
+    fn posix_spawn_file_actions_addclose(actions: *mut *mut u8, fd: i32) -> i32;
+    fn posix_spawn_file_actions_destroy(actions: *mut *mut u8) -> i32;
+    fn posix_spawn(pid: *mut i32, path: *const u8, actions: *const *mut u8, attr: *const u8, argv: *const *const u8, envp: *const *const u8) -> i32;
+    fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+}
+fn main() -> u8 {
+    let mut fds = [0i32; 2];
+    if unsafe { pipe(fds.as_mut_ptr()) } != 0 { return 1; }
+    let mut actions: *mut u8 = std::ptr::null_mut();
+    if unsafe { posix_spawn_file_actions_init(&mut actions) } != 0 { unsafe { close(fds[0]); close(fds[1]); } return 2; }
+    let a = unsafe { posix_spawn_file_actions_adddup2(&mut actions, fds[1], 1) };
+    let b = unsafe { posix_spawn_file_actions_addclose(&mut actions, fds[0]) };
+    let c = unsafe { posix_spawn_file_actions_addclose(&mut actions, fds[1]) };
+    if a != 0 || b != 0 || c != 0 { unsafe { posix_spawn_file_actions_destroy(&mut actions); close(fds[0]); close(fds[1]); } return 3; }
+    let path = b"/bin/echo\0";
+    let arg = b"fixture\0";
+    let argv = [path.as_ptr(), arg.as_ptr(), std::ptr::null()];
+    let envp = [std::ptr::null()];
+    let mut pid = 0;
+    let rc = unsafe { posix_spawn(&mut pid, path.as_ptr(), &actions, std::ptr::null(), argv.as_ptr(), envp.as_ptr()) };
+    unsafe { posix_spawn_file_actions_destroy(&mut actions); close(fds[1]); }
+    if rc != 0 { unsafe { close(fds[0]); } return 4; }
+    let mut buf = [0u8; 32];
+    let n = unsafe { read(fds[0], buf.as_mut_ptr(), buf.len()) };
+    unsafe { close(fds[0]); }
+    let mut status = -1;
+    let w = unsafe { waitpid(pid, &mut status, 0) };
+    if w != pid || status != 0 || n != 8 || &buf[..8] != b"fixture\n" { return 5; }
+    0
+}

@@ -1,0 +1,23 @@
+// Accurate help for the current experimental entry point, not a parity claim.
+pub fn help() -> &'static str {
+    r#"PQC Discovery - experimental Rattle port (incomplete)
+
+Usage: pqc-discovery [OPTIONS]
+
+Experimental paths (not validated for production):
+      --ssh <HOST:PORT>       SSH endpoint; repeat for multiple targets
+      --targets <FILE>        Target lines; repeat, or use - for stdin
+      --nmap-xml <FILE>       Nmap XML import; repeat, or use - for stdin
+      --local                 Local tools and SSH server configuration
+      --max-targets <N>       Target cap [default: 256; range: 1..=65536]
+      --timeout <SECONDS>     Per-probe timeout [default: 5; range: 1..=300]
+      --delay-ms <MS>         Delay between targets [default: 250; range: 1..=60000]
+      --format <FORMAT>       text, json or cbom [default: text]
+      --fail-on high          Exit 1 for high-priority or unknown findings
+
+TLS targets, --ca-file and --mcp are not available in this entry point.
+Target files or XML containing TLS fail closed; stdin may be used once. See rattle-port/README.md.
+
+  -h, --help                  Print this help
+  -V, --version               Print port status"#
+}

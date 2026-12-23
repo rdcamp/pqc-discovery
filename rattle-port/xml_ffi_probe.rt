@@ -1,0 +1,15 @@
+// Capability check only; does not parse untrusted input.
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+fn main() -> u8 {
+    let handle = unsafe { dlopen(b"/usr/lib/libxml2.2.dylib\0".as_ptr(), 1) };
+    if handle.is_null() { return 1; }
+    let symbol = unsafe { dlsym(handle, b"xmlInitParser\0".as_ptr()) };
+    if symbol.is_null() { unsafe { dlclose(handle); } return 2; }
+    let init: unsafe extern "C" fn() = unsafe { std::mem::transmute(symbol) };
+    unsafe { init(); dlclose(handle); }
+    0
+}

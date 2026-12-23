@@ -1,0 +1,22 @@
+// Local-only capability check; no external connections.
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
+fn main() -> u8 {
+    let listener = match TcpListener::bind("127.0.0.1:0") { Ok(v) => v, Err(_) => return 1 };
+    let address = match listener.local_addr() { Ok(v) => v, Err(_) => return 2 };
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut b = [0u8; 1];
+        stream.read_exact(&mut b).unwrap();
+        stream.write_all(&b).unwrap();
+    });
+    let mut stream = match TcpStream::connect_timeout(&address, Duration::from_secs(1)) { Ok(v) => v, Err(_) => return 3 };
+    if stream.set_read_timeout(Some(Duration::from_secs(1))).is_err() { return 4; }
+    if stream.set_write_timeout(Some(Duration::from_secs(1))).is_err() { return 5; }
+    if stream.write_all(b"x").is_err() { return 6; }
+    let mut b = [0u8; 1];
+    if stream.read_exact(&mut b).is_err() || b[0] != b'x' { return 7; }
+    server.join();
+    0
+}

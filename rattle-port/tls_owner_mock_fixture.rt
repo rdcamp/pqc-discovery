@@ -1,0 +1,33 @@
+// Local ownership fixture for tls_owner_mac; the supplied library is a test double.
+mod input;
+mod tls_owner_mac;
+fn exercise(path: &str, mode: &str) -> u8 {
+    let result = unsafe { tls_owner_mac::Owner::open_path(path) };
+    if mode == "method" || mode == "ctx" || mode == "missing" {
+        assert!(result.is_err());
+        return 0;
+    }
+    let mut owner = result.unwrap();
+    if mode == "early" { return 0; }
+    if mode == "ssl" {
+        assert!(owner.create_ssl().is_err());
+    } else if mode == "ssl_once" {
+        assert!(owner.create_ssl().is_err());
+        assert!(owner.create_ssl().is_ok());
+        assert!(owner.create_ssl().is_err());
+    } else {
+        assert!(owner.create_ssl().is_ok());
+        assert!(owner.create_ssl().is_err());
+    }
+    0
+}
+fn main() -> u8 {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() != 5 { return 2; }
+    let status = exercise(&args[1], &args[2]);
+    if status != 0 { return status; }
+    // Check before process exit, so unload at process termination cannot mask a leak.
+    let events = input::read_file(&args[3]).unwrap();
+    assert_eq!(events.as_str(), args[4].as_str());
+    0
+}

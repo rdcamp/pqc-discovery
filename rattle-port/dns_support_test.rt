@@ -1,0 +1,7 @@
+use std::net::ToSocketAddrs;
+fn main() -> u8 {
+    let addrs = match ("localhost", 22).to_socket_addrs() { Ok(v) => v, Err(_) => return 1 };
+    let mut found = false;
+    for addr in addrs { if !addr.ip().is_loopback() { return 2; } found = true; }
+    if found { 0 } else { 3 }
+}

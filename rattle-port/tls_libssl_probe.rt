@@ -1,0 +1,23 @@
+// Local capability check only: no network, certificates, or TLS handshake.
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+fn main() -> u8 {
+    let h = unsafe { dlopen(b"/opt/homebrew/opt/openssl/lib/libssl.4.dylib\0".as_ptr(), 1) };
+    if h.is_null() { return 1; }
+    let a = unsafe { dlsym(h, b"TLS_client_method\0".as_ptr()) };
+    let b = unsafe { dlsym(h, b"SSL_CTX_new\0".as_ptr()) };
+    let c = unsafe { dlsym(h, b"SSL_CTX_free\0".as_ptr()) };
+    if a.is_null() || b.is_null() || c.is_null() { unsafe { dlclose(h); } return 2; }
+    let method: unsafe extern "C" fn() -> *const u8 = unsafe { std::mem::transmute(a) };
+    let new_ctx: unsafe extern "C" fn(*const u8) -> *mut u8 = unsafe { std::mem::transmute(b) };
+    let free_ctx: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(c) };
+    let m = unsafe { method() };
+    if m.is_null() { unsafe { dlclose(h); } return 3; }
+    let ctx = unsafe { new_ctx(m) };
+    if ctx.is_null() { unsafe { dlclose(h); } return 4; }
+    unsafe { free_ctx(ctx); dlclose(h); }
+    0
+}

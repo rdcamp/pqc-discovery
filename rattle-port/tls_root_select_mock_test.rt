@@ -1,0 +1,26 @@
+mod tls_env_paths {
+    #[derive(Drop)]
+    pub struct Paths { pub active: bool, pub fail: bool }
+    pub fn overridden(p: &Paths) -> bool { p.active }
+}
+mod tls_pinned_env_pem {
+    pub fn load(p: &crate::tls_env_paths::Paths) -> Result<Vec<Vec<u8>>, String> {
+        if p.fail { Err("override failure".into()) } else { Ok(vec![vec![7u8]]) }
+    }
+}
+mod tls_native_roots_mac {
+    pub fn load_native_roots() -> Result<(Vec<Vec<u8>>, usize), String> {
+        Ok((vec![vec![9u8]], 1))
+    }
+}
+mod tls_root_select_mac;
+fn main() -> u8 {
+    let native = tls_env_paths::Paths { active: false, fail: false };
+    let good = tls_env_paths::Paths { active: true, fail: false };
+    let bad = tls_env_paths::Paths { active: true, fail: true };
+    assert!(tls_root_select_mac::load(&native).is_err());
+    assert!(tls_root_select_mac::load(&good).unwrap() == vec![vec![7u8]]);
+    assert!(tls_root_select_mac::load(&bad).unwrap_err() == "override failure");
+    println!("selector mock checks passed");
+    0
+}

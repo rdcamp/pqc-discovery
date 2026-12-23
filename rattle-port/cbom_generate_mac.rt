@@ -1,0 +1,8 @@
+// Experimental macOS metadata generation for the subset CBOM renderer.
+// Not wired into the CLI and does not remove the renderer's documented gaps.
+use crate::{cbom, cbom_metadata_mac, report::Report};
+pub fn render(report: &Report) -> Result<String, String> {
+    let serial = match cbom_metadata_mac::serial() { Ok(value) => value, Err(error) => return Err(error) };
+    let timestamp = match cbom_metadata_mac::timestamp() { Ok(value) => value, Err(error) => return Err(error) };
+    cbom::render_subset(report, &serial, &timestamp)
+}

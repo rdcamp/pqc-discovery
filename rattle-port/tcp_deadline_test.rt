@@ -1,0 +1,21 @@
+mod tcp_deadline;
+use std::net::{SocketAddr, TcpListener};
+use std::time::{Duration, Instant};
+fn main() -> u8 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    match tcp_deadline::connect_addresses(vec![addr], Instant::now(), 0) { Err(e) => if e != "operation timed out" { return 1; }, Ok(_) => return 2 }
+    if listener.accept().is_ok() { return 3; }
+    let start = Instant::now();
+    std::thread::sleep(Duration::from_millis(10));
+    match tcp_deadline::connect_addresses(vec![addr], start, 1) { Err(e) => if e != "operation timed out" { return 4; }, Ok(_) => return 5 }
+    if listener.accept().is_ok() { return 6; }
+    match tcp_deadline::connect_addresses(Vec::<SocketAddr>::new(), Instant::now(), 1000) { Err(e) => if e != "connect to endpoint: no addresses" { return 7; }, Ok(_) => return 8 }
+    let refused: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    if tcp_deadline::connect_addresses(vec![refused], Instant::now(), 1000).is_ok() { return 9; }
+    let stream = match tcp_deadline::connect_addresses(vec![refused, addr], Instant::now(), 1000) { Ok(s) => s, Err(_) => return 10 };
+    if listener.accept().is_err() { return 11; }
+    drop(stream);
+    0
+}

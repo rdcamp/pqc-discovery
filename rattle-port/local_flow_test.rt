@@ -1,0 +1,26 @@
+mod report;
+mod cli_args_test;
+mod inventory;
+mod process_mac;
+mod inventory_collect_mac;
+mod cbom;
+mod cbom_metadata;
+mod cbom_metadata_mac;
+mod cbom_generate_mac;
+mod local_flow;
+fn main() -> u8 {
+    let stub = "rattle-port/fixtures/inventory_stub.sh";
+    let args = vec!["pqc".into(), "--local".into(), "--format=json".into(), "--fail-on=high".into()];
+    let (out, status) = match local_flow::run_with_programs(&args, "fixture-os", "fixture-arch", stub, stub, stub) { Ok(value) => value, Err(_) => return 1 };
+    if status != 0 || !out.contains("fixture openssl") || !out.contains("ssh_version") || !out.ends_with('\n') { return 2; }
+    let missing = "/not/a/real/program";
+    let (_, status) = match local_flow::run_with_programs(&args, "fixture-os", "fixture-arch", missing, missing, missing) { Ok(value) => value, Err(_) => return 3 };
+    if status != 1 { return 4; }
+    let cbom_args = vec!["pqc".into(), "--local".into(), "--format=cbom".into()];
+    let (out, status) = match local_flow::run_with_programs(&cbom_args, "fixture-os", "fixture-arch", stub, stub, stub) { Ok(value) => value, Err(_) => return 5 };
+    if status != 0 || !out.contains("CycloneDX") || !out.contains("fixture openssl") || !out.ends_with('\n') { return 6; }
+    let mixed = vec!["pqc".into(), "--local".into(), "--ssh=127.0.0.1:22".into()];
+    if local_flow::run_with_programs(&mixed, "x", "y", stub, stub, stub).is_ok() { return 7; }
+    if local_flow::run_with_programs(&vec!["pqc".into()], "x", "y", stub, stub, stub).is_ok() { return 8; }
+    0
+}

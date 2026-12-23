@@ -1,0 +1,50 @@
+// Experimental OpenSSL 4 peer-certificate OID extraction; not an authentication API.
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+// Caller must supply live OpenSSL 4 handle and SSL pointers from that library.
+pub unsafe fn peer_oids(ssl_handle: *mut u8, ssl: *mut u8) -> Result<(String, String), String> {
+    let h = unsafe { dlopen(b"/opt/homebrew/opt/openssl/lib/libcrypto.4.dylib\0".as_ptr(), 1) };
+    if h.is_null() { return Err("libcrypto unavailable".into()); }
+    let a = unsafe { dlsym(ssl_handle, b"SSL_get1_peer_certificate\0".as_ptr()) };
+    let b = unsafe { dlsym(h, b"X509_free\0".as_ptr()) };
+    let c = unsafe { dlsym(h, b"X509_get_X509_PUBKEY\0".as_ptr()) };
+    let d = unsafe { dlsym(h, b"X509_PUBKEY_get0_param\0".as_ptr()) };
+    let e = unsafe { dlsym(h, b"X509_get0_signature\0".as_ptr()) };
+    let f = unsafe { dlsym(h, b"X509_ALGOR_get0\0".as_ptr()) };
+    let g = unsafe { dlsym(h, b"OBJ_obj2txt\0".as_ptr()) };
+    if a.is_null() || b.is_null() || c.is_null() || d.is_null() || e.is_null() || f.is_null() || g.is_null() {
+        unsafe { dlclose(h); }
+        return Err("OpenSSL OID symbol unavailable".into());
+    }
+    let get_cert: unsafe extern "C" fn(*const u8) -> *mut u8 = unsafe { std::mem::transmute(a) };
+    let free_cert: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(b) };
+    let pubkey: unsafe extern "C" fn(*const u8) -> *mut u8 = unsafe { std::mem::transmute(c) };
+    let get_param: unsafe extern "C" fn(*mut *mut u8, *mut *const u8, *mut i32, *mut *mut u8, *const u8) -> i32 = unsafe { std::mem::transmute(d) };
+    let get_sig: unsafe extern "C" fn(*mut *const u8, *mut *const u8, *const u8) = unsafe { std::mem::transmute(e) };
+    let get_alg: unsafe extern "C" fn(*mut *const u8, *mut i32, *mut *const u8, *const u8) = unsafe { std::mem::transmute(f) };
+    let obj_text: unsafe extern "C" fn(*mut u8, i32, *const u8, i32) -> i32 = unsafe { std::mem::transmute(g) };
+    let cert = unsafe { get_cert(ssl) };
+    if cert.is_null() { unsafe { dlclose(h); } return Err("no peer certificate".into()); }
+    let pk = unsafe { pubkey(cert) };
+    let mut public_obj: *mut u8 = std::ptr::null_mut();
+    let mut sig_alg: *const u8 = std::ptr::null();
+    let mut sig_obj: *const u8 = std::ptr::null();
+    let got = if pk.is_null() { 0 } else { unsafe { get_param(&mut public_obj, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), pk) } };
+    unsafe { get_sig(std::ptr::null_mut(), &mut sig_alg, cert); }
+    if !sig_alg.is_null() { unsafe { get_alg(&mut sig_obj, std::ptr::null_mut(), std::ptr::null_mut(), sig_alg); } }
+    let mut pbuf = [0u8; 256];
+    let mut sbuf = [0u8; 256];
+    let pn = if got == 1 && !public_obj.is_null() { unsafe { obj_text(pbuf.as_mut_ptr(), 256, public_obj, 1) } } else { -1 };
+    let sn = if !sig_obj.is_null() { unsafe { obj_text(sbuf.as_mut_ptr(), 256, sig_obj, 1) } } else { -1 };
+    let result = if pn > 0 && pn < 256 && sn > 0 && sn < 256 {
+        match (std::str::from_utf8(&pbuf[..pn as usize]), std::str::from_utf8(&sbuf[..sn as usize])) {
+            (Ok(p), Ok(s)) => Ok((p.to_string(), s.to_string())),
+            _ => Err("invalid OID text".into()),
+        }
+    } else { Err("missing or oversized certificate OID".into()) };
+    unsafe { free_cert(cert); dlclose(h); }
+    result
+}

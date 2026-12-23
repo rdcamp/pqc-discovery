@@ -1,0 +1,49 @@
+// Fixture-only, unverified TLS handshake capability probe. Never use as a trust check.
+use std::{net::TcpStream, os::unix::io::AsRawFd, time::Duration};
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+fn main() -> u8 {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() != 2 { return 1; }
+    let port: u16 = match args[1].parse() { Ok(p) => p, Err(_) => return 1 };
+    if port == 0 { return 1; }
+    let stream = match TcpStream::connect(("127.0.0.1", port)) { Ok(s) => s, Err(_) => return 2 };
+    if stream.set_read_timeout(Some(Duration::from_secs(2))).is_err() || stream.set_write_timeout(Some(Duration::from_secs(2))).is_err() { return 2; }
+    let h = unsafe { dlopen(b"/opt/homebrew/opt/openssl/lib/libssl.4.dylib\0".as_ptr(), 1) };
+    if h.is_null() { return 3; }
+    let a = unsafe { dlsym(h, b"TLS_client_method\0".as_ptr()) };
+    let b = unsafe { dlsym(h, b"SSL_CTX_new\0".as_ptr()) };
+    let c = unsafe { dlsym(h, b"SSL_CTX_free\0".as_ptr()) };
+    let d = unsafe { dlsym(h, b"SSL_new\0".as_ptr()) };
+    let e = unsafe { dlsym(h, b"SSL_free\0".as_ptr()) };
+    let f = unsafe { dlsym(h, b"SSL_set_fd\0".as_ptr()) };
+    let g = unsafe { dlsym(h, b"SSL_connect\0".as_ptr()) };
+    if a.is_null() || b.is_null() || c.is_null() || d.is_null() || e.is_null() || f.is_null() || g.is_null() { unsafe { dlclose(h); } return 4; }
+    let method: unsafe extern "C" fn() -> *const u8 = unsafe { std::mem::transmute(a) };
+    let new_ctx: unsafe extern "C" fn(*const u8) -> *mut u8 = unsafe { std::mem::transmute(b) };
+    let free_ctx: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(c) };
+    let new_ssl: unsafe extern "C" fn(*mut u8) -> *mut u8 = unsafe { std::mem::transmute(d) };
+    let free_ssl: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(e) };
+    let set_fd: unsafe extern "C" fn(*mut u8, i32) -> i32 = unsafe { std::mem::transmute(f) };
+    let connect: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(g) };
+    let m = unsafe { method() };
+    if m.is_null() { unsafe { dlclose(h); } return 5; }
+    let ctx = unsafe { new_ctx(m) };
+    if ctx.is_null() { unsafe { dlclose(h); } return 5; }
+    let ssl = unsafe { new_ssl(ctx) };
+    if ssl.is_null() { unsafe { free_ctx(ctx); dlclose(h); } return 5; }
+    let q = unsafe { dlsym(h, b"SSL_get_error\0".as_ptr()) };
+    if q.is_null() { unsafe { free_ssl(ssl); free_ctx(ctx); dlclose(h); } return 4; }
+    let get_error: unsafe extern "C" fn(*mut u8, i32) -> i32 = unsafe { std::mem::transmute(q) };
+    let fd_rc = unsafe { set_fd(ssl, stream.as_raw_fd()) };
+    let rc = if fd_rc == 1 { unsafe { connect(ssl) } } else { 0 };
+    let err = if rc != 1 { unsafe { get_error(ssl, rc) } } else { 0 };
+    println!("fd={} set_fd={} connect={} error={}", stream.as_raw_fd(), fd_rc, rc, err);
+    unsafe { free_ssl(ssl); free_ctx(ctx); dlclose(h); }
+    if rc != 1 { return 6; }
+    println!("fixture handshake complete; trust not checked");
+    0
+}

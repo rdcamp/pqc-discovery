@@ -1,0 +1,39 @@
+// Experimental OpenSSL 4 diagnostic. Not suitable for authentication.
+// The caller must discard the owner on any error: the store may be partial.
+unsafe extern "C" {
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+}
+struct X509Guard { p: *mut u8, free: unsafe extern "C" fn(*mut u8) }
+impl Drop for X509Guard {
+    fn drop(&mut self) { unsafe { (self.free)(self.p); } }
+}
+// Caller guarantees an ABI-compatible library and an unused, live context.
+pub unsafe fn add_der_roots(owner: &mut crate::tls_owner_mac::Owner, roots: &Vec<Vec<u8>>) -> Result<(), String> {
+    if owner.ssl().is_null() == false { return Err("SSL already created".into()); }
+    if roots.is_empty() || roots.len() > 10000 { return Err("invalid root count".into()); }
+    let h = owner.handle();
+    let a = unsafe { dlsym(h, b"SSL_CTX_get_cert_store\0".as_ptr()) };
+    let b = unsafe { dlsym(h, b"d2i_X509\0".as_ptr()) };
+    let c = unsafe { dlsym(h, b"X509_STORE_add_cert\0".as_ptr()) };
+    let d = unsafe { dlsym(h, b"X509_free\0".as_ptr()) };
+    if a.is_null() || b.is_null() || c.is_null() || d.is_null() { return Err("missing store symbol".into()); }
+    let get_store: unsafe extern "C" fn(*mut u8) -> *mut u8 = unsafe { std::mem::transmute(a) };
+    let parse: unsafe extern "C" fn(*mut *mut u8, *mut *const u8, i64) -> *mut u8 = unsafe { std::mem::transmute(b) };
+    let add: unsafe extern "C" fn(*mut u8, *mut u8) -> i32 = unsafe { std::mem::transmute(c) };
+    let free: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(d) };
+    let store = unsafe { get_store(owner.ctx()) };
+    if store.is_null() { return Err("null certificate store".into()); }
+    let mut total = 0usize;
+    for der in roots {
+        if der.is_empty() || der.len() > 1048576 { return Err("invalid DER length".into()); }
+        total += der.len();
+        if total > 16777216 { return Err("DER total too large".into()); }
+        let mut cursor = der.as_ptr();
+        let p = unsafe { parse(std::ptr::null_mut(), &mut cursor, der.len() as i64) };
+        if p.is_null() { return Err("invalid DER certificate".into()); }
+        let cert = X509Guard { p, free };
+        if cursor != unsafe { der.as_ptr().add(der.len()) } { return Err("trailing DER data".into()); }
+        if unsafe { add(store, cert.p) } != 1 { return Err("certificate store add failed".into()); }
+    }
+    Ok(())
+}

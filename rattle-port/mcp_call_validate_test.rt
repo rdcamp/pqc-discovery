@@ -1,0 +1,29 @@
+mod json_parse;
+mod mcp_envelope;
+mod mcp_call_validate;
+use mcp_envelope::parse_envelope;
+use mcp_call_validate::validate;
+fn rejected(params: &str, expected: u8) -> bool {
+    let raw = format!("{{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":1,\"params\":{}}}", params);
+    let e = parse_envelope(&raw).unwrap();
+    match validate(&e) { Err(code) => code == expected, Ok(_) => false }
+}
+fn main() -> u8 {
+    if !rejected("{}", 1) { return 1; }
+    if !rejected("{\"name\":\"unknown\"}", 2) { return 2; }
+    if !rejected("{\"name\":\"scan_ssh\"}", 3) { return 3; }
+    if !rejected("{\"name\":\"scan_ssh\",\"arguments\":{}}", 3) { return 4; }
+    if !rejected("{\"name\":\"scan_ssh\",\"arguments\":{\"target\":1}}", 3) { return 5; }
+    if !rejected("{\"name\":\"scan_tls\",\"arguments\":{\"target\":null}}", 3) { return 6; }
+    if !rejected("{\"name\":\"scan_tls\",\"arguments\":[]}", 1) { return 7; }
+    if !rejected("{\"name\":\"scan_ssh\",\"name\":\"scan_tls\"}", 1) { return 8; }
+    if !rejected("{\"name\":\"scan_ssh\",\"arguments\":{\"target\":\"a\",\"target\":\"b\"}}", 3) { return 9; }
+    let raw = "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":1,\"params\":{\"name\":\"scan_tls\",\"arguments\":{\"target\":\"fixture:443\"}}}";
+    let e = parse_envelope(raw).unwrap();
+    match validate(&e) {
+        Ok((name, target)) => if name != "scan_tls" || target != "fixture:443" { return 10; },
+        Err(_) => return 11,
+    }
+    println!("pure call validation cases passed");
+    0
+}

@@ -1,0 +1,16 @@
+// Local file-based wrapper fixture. No tool execution.
+mod json_parse;
+mod mcp_envelope;
+mod report;
+mod mcp_report_result;
+fn main() -> u8 {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() != 2 { return 1; }
+    let raw = match std::fs::read_to_string(&args[1]) { Ok(s) => s, Err(_) => return 2 };
+    let e = mcp_envelope::parse_envelope("{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":2}").unwrap();
+    match mcp_report_result::success(&e, &raw) {
+        Ok(Some(response)) => println!("{}", response),
+        _ => return 3,
+    }
+    0
+}

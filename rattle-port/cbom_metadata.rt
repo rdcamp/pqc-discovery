@@ -1,0 +1,44 @@
+// Deterministic UUIDv4 formatting from 16 caller-supplied entropy bytes.
+pub fn serial_from_bytes(bytes: &[u8]) -> Result<String, String> {
+    if bytes.len() != 16 { return Err("UUID requires 16 bytes".into()); }
+    let mut out = String::from("urn:uuid:");
+    for i in 0..16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { out.push('-'); }
+        let mut byte = bytes[i];
+        if i == 6 { byte = (byte & 15) | 64; }
+        if i == 8 { byte = (byte & 63) | 128; }
+        out.push_str(&format!("{:02x}", byte));
+    }
+    Ok(out)
+}
+
+// RFC 3339 UTC formatting for whole Unix seconds and nanoseconds.
+// Reject years outside the four-digit RFC 3339 range.
+pub fn timestamp_from_unix(seconds: i64, nanos: u32) -> Result<String, String> {
+    if seconds < -62167219200 || seconds > 253402300799 || nanos >= 1000000000 { return Err("timestamp out of range".into()); }
+    let mut days = seconds / 86400;
+    let mut daytime = seconds % 86400;
+    if daytime < 0 { days -= 1; daytime += 86400; }
+    let z = days + 719468;
+    let era = if z >= 0 { z / 146097 } else { (z - 146096) / 146097 };
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    if month <= 2 { year += 1; }
+    let hour = daytime / 3600;
+    let minute = (daytime % 3600) / 60;
+    let second = daytime % 60;
+    let mut out = format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", year, month, day, hour, minute, second);
+    if nanos != 0 {
+        let mut fraction = format!("{:09}", nanos);
+        while fraction.ends_with('0') { fraction.pop(); }
+        out.push('.');
+        out.push_str(&fraction);
+    }
+    out.push('Z');
+    Ok(out)
+}

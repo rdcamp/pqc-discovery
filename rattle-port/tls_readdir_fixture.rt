@@ -1,0 +1,71 @@
+// Isolated macOS ARM64 directory-enumeration diagnostic; not a trust loader.
+use std::io::{Read, Write};
+use std::os::unix::ffi::OsStrExt;
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+struct Library(*mut u8);
+impl Drop for Library { fn drop(&mut self) { unsafe { dlclose(self.0); } } }
+struct Directory { ptr: *mut u8, close: unsafe extern "C" fn(*mut u8) -> i32 }
+impl Drop for Directory { fn drop(&mut self) { unsafe { (self.close)(self.ptr); } } }
+fn run() -> Result<Vec<Vec<u8>>, String> {
+    let path = std::env::args_os().nth(1).ok_or("missing directory")?;
+    let mut bytes = path.as_os_str().as_bytes().to_vec();
+    if bytes.is_empty() || bytes.contains(&0) { return Err("invalid directory".into()); }
+    bytes.push(0);
+    let h = unsafe { dlopen(b"/usr/lib/libSystem.B.dylib\0".as_ptr(), 1) };
+    if h.is_null() { return Err("library unavailable".into()); }
+    let _lib = Library(h);
+    let op = unsafe { dlsym(h, b"open\0".as_ptr()) };
+    let cl = unsafe { dlsym(h, b"close\0".as_ptr()) };
+    let fdop = unsafe { dlsym(h, b"fdopendir\0".as_ptr()) };
+    let rd = unsafe { dlsym(h, b"readdir\0".as_ptr()) };
+    let cd = unsafe { dlsym(h, b"closedir\0".as_ptr()) };
+    let er = unsafe { dlsym(h, b"__error\0".as_ptr()) };
+    if op.is_null() || cl.is_null() || fdop.is_null() || rd.is_null() || cd.is_null() || er.is_null() { return Err("symbols unavailable".into()); }
+    let open: unsafe extern "C" fn(*const u8, i32) -> i32 = unsafe { std::mem::transmute(op) };
+    let close: unsafe extern "C" fn(i32) -> i32 = unsafe { std::mem::transmute(cl) };
+    let fdopendir: unsafe extern "C" fn(i32) -> *mut u8 = unsafe { std::mem::transmute(fdop) };
+    let readdir: unsafe extern "C" fn(*mut u8) -> *const u8 = unsafe { std::mem::transmute(rd) };
+    let closedir: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(cd) };
+    let error: unsafe extern "C" fn() -> *mut i32 = unsafe { std::mem::transmute(er) };
+    let fd = unsafe { open(bytes.as_ptr(), 0x21100000) };
+    if fd < 0 { return Err("directory open rejected".into()); }
+    let ptr = unsafe { fdopendir(fd) };
+    if ptr.is_null() { unsafe { close(fd); } return Err("fdopendir rejected".into()); }
+    let dir = Directory { ptr, close: closedir };
+    let ep = unsafe { error() };
+    if ep.is_null() { return Err("errno unavailable".into()); }
+    println!("ready");
+    std::io::stdout().flush().map_err(|e| format!("flush: {}", e))?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).map_err(|e| format!("input: {}", e))?;
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    loop {
+        unsafe { *ep = 0; }
+        let p = unsafe { readdir(dir.ptr) };
+        if p.is_null() {
+            if unsafe { *ep } != 0 { return Err("readdir failed".into()); }
+            break;
+        }
+        // Offsets recorded from this host's SDK; not a portable dirent ABI.
+        let reclen = unsafe { (*p.add(16) as usize) | ((*p.add(17) as usize) << 8) };
+        let n = unsafe { (*p.add(18) as usize) | ((*p.add(19) as usize) << 8) };
+        if n == 0 || n > 1023 || reclen < 22 + n || reclen > 1048 { return Err("invalid dirent".into()); }
+        let name = unsafe { std::slice::from_raw_parts(p.add(21), n) };
+        if unsafe { *p.add(21 + n) } != 0 || name.contains(&0) || name.contains(&b'/') { return Err("invalid name".into()); }
+        if name == b"." || name == b".." { continue; }
+        if names.len() >= 256 { return Err("too many entries".into()); }
+        names.push(name.to_vec());
+    }
+    names.sort();
+    Ok(names)
+}
+fn main() {
+    match run() {
+        Ok(names) => for name in names { let mut hex = String::new(); for b in name { hex.push_str(&format!("{:02x}", b)); } println!("name={}", hex); },
+        Err(e) => println!("rejected: {}", e),
+    }
+}

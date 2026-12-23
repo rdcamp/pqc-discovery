@@ -1,0 +1,30 @@
+mod tls_owner_mac;
+mod tls_native_roots_mac;
+mod tls_der_store_mac;
+const LIB: &str = "/opt/homebrew/opt/openssl/lib/libssl.4.dylib";
+fn attempt(roots: &Vec<Vec<u8>>) -> Result<(), String> {
+    let mut owner = unsafe { tls_owner_mac::Owner::open_path(LIB)? };
+    unsafe { tls_der_store_mac::add_der_roots(&mut owner, roots) }
+}
+fn main() -> u8 {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() != 2 { return 1; }
+    if args[1] == "--native" {
+        let (roots, errors) = match tls_native_roots_mac::load_native_roots() { Ok(value) => value, Err(e) => { eprintln!("{}", e); return 2; } };
+        if errors != 0 { return 3; }
+        match attempt(&roots) { Ok(()) => { println!("native roots added: {}", roots.len()); return 0; }, Err(e) => { eprintln!("{}", e); return 4; } }
+    }
+    let der = match std::fs::read(&args[1]) { Ok(value) => value, Err(_) => return 5 };
+    if attempt(&vec![der.clone()]).is_err() { return 6; }
+    if attempt(&vec![]).is_ok() { return 7; }
+    if attempt(&vec![vec![]]).is_ok() { return 8; }
+    if attempt(&vec![vec![1u8, 2u8]]).is_ok() { return 9; }
+    let mut trailing = der.clone();
+    trailing.push(0);
+    if attempt(&vec![trailing]).is_ok() { return 10; }
+    let mut owner = unsafe { tls_owner_mac::Owner::open_path(LIB).unwrap() };
+    if owner.create_ssl().is_err() { return 11; }
+    if unsafe { tls_der_store_mac::add_der_roots(&mut owner, &vec![der]) }.is_ok() { return 12; }
+    println!("DER store checks passed");
+    0
+}

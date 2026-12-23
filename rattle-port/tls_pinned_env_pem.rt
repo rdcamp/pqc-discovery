@@ -1,0 +1,35 @@
+// Experimental bounded override composition. Not a trust store or authentication path.
+const FILE_LIMIT: usize = 16 * 1024 * 1024;
+const TOTAL_LIMIT: usize = 32 * 1024 * 1024;
+const ENTRY_LIMIT: usize = 256;
+const DIR_LIMIT: usize = 32;
+const CERT_LIMIT: usize = 4096;
+fn noop(_: u8) -> Result<(), String> { Ok(()) }
+fn add_data(data: Vec<u8>, total: &mut usize, certs: &mut Vec<Vec<u8>>) -> Result<(), String> {
+    if data.len() > TOTAL_LIMIT - *total { return Err("total limit exceeded".into()); }
+    *total += data.len();
+    let (mut found, errors, exceeded) = crate::tls_pem::scan_limited(&data, CERT_LIMIT - certs.len());
+    if exceeded { return Err("certificate count exceeded".into()); }
+    if errors > 0 { return Err("PEM parse error".into()); }
+    certs.append(&mut found);
+    Ok(())
+}
+pub fn load(paths: &crate::tls_env_paths::Paths) -> Result<Vec<Vec<u8>>, String> {
+    if !crate::tls_env_paths::overridden(paths) { return Err("no override".into()); }
+    if paths.dirs.len() > DIR_LIMIT { return Err("directory limit exceeded".into()); }
+    let mut certs: Vec<Vec<u8>> = Vec::new();
+    let mut total = 0usize;
+    let mut entries = 0usize;
+    if let Some(path) = &paths.file {
+        let data = crate::tls_single_read_mac::read_file(path.as_os_str(), FILE_LIMIT)?;
+        add_data(data, &mut total, &mut certs)?;
+    }
+    for dir in &paths.dirs {
+        let items = crate::tls_dir_read_mac::read_directory(dir.as_os_str(), ENTRY_LIMIT - entries, FILE_LIMIT, TOTAL_LIMIT - total, noop)?;
+        entries += items.len();
+        for (_, data) in items { add_data(data, &mut total, &mut certs)?; }
+    }
+    certs.sort();
+    certs.dedup();
+    Ok(certs)
+}

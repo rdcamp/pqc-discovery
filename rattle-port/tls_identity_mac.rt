@@ -1,0 +1,37 @@
+// Experimental OpenSSL 4 identity configuration; not a verifier or a production backend.
+use std::ffi::CString;
+use std::net::IpAddr;
+unsafe extern "C" { fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8; }
+// h and ssl must be live pointers from the same OpenSSL library. Call before handshake.
+pub unsafe fn configure(h: *mut u8, ssl: *mut u8, host: &str) -> Result<(), String> {
+    if h.is_null() || ssl.is_null() || host.is_empty() { return Err("invalid identity input".into()); }
+    let name = CString::new(host).map_err(|_| "invalid identity NUL".to_string())?;
+    if host.parse::<IpAddr>().is_ok() {
+        let a = unsafe { dlsym(h, b"SSL_get0_param\0".as_ptr()) };
+        let b = unsafe { dlsym(h, b"X509_VERIFY_PARAM_set1_ip_asc\0".as_ptr()) };
+        if a.is_null() || b.is_null() { return Err("IP identity symbols unavailable".into()); }
+        let get_param: unsafe extern "C" fn(*mut u8) -> *mut u8 = unsafe { std::mem::transmute(a) };
+        let set_ip: unsafe extern "C" fn(*mut u8, *const u8) -> i32 = unsafe { std::mem::transmute(b) };
+        let param = unsafe { get_param(ssl) };
+        if param.is_null() || unsafe { set_ip(param, name.as_ptr() as *const u8) } != 1 { return Err("IP identity setup failed".into()); }
+    } else {
+        if host.contains(':') { return Err("invalid IP identity".into()); }
+        let param_sym = unsafe { dlsym(h, b"SSL_get0_param\0".as_ptr()) };
+        let flags_sym = unsafe { dlsym(h, b"X509_VERIFY_PARAM_set_hostflags\0".as_ptr()) };
+        if param_sym.is_null() || flags_sym.is_null() { return Err("hostname policy symbols unavailable".into()); }
+        let get_param: unsafe extern "C" fn(*mut u8) -> *mut u8 = unsafe { std::mem::transmute(param_sym) };
+        let set_flags: unsafe extern "C" fn(*mut u8, u32) = unsafe { std::mem::transmute(flags_sym) };
+        let param = unsafe { get_param(ssl) };
+        if param.is_null() { return Err("hostname policy setup failed".into()); }
+        // NO_PARTIAL_WILDCARDS | NEVER_CHECK_SUBJECT (OpenSSL 4 headers).
+        unsafe { set_flags(param, 0x24); }
+        let a = unsafe { dlsym(h, b"SSL_set1_host\0".as_ptr()) };
+        let b = unsafe { dlsym(h, b"SSL_ctrl\0".as_ptr()) };
+        if a.is_null() || b.is_null() { return Err("DNS identity symbols unavailable".into()); }
+        let set_host: unsafe extern "C" fn(*mut u8, *const u8) -> i32 = unsafe { std::mem::transmute(a) };
+        let ctrl: unsafe extern "C" fn(*mut u8, i32, i64, *mut u8) -> i64 = unsafe { std::mem::transmute(b) };
+        if unsafe { set_host(ssl, name.as_ptr() as *const u8) } != 1 { return Err("DNS identity setup failed".into()); }
+        if unsafe { ctrl(ssl, 55, 0, name.as_ptr() as *mut u8) } != 1 { return Err("SNI setup failed".into()); }
+    }
+    Ok(())
+}

@@ -1,0 +1,21 @@
+mod ssh_kex;
+mod ssh_packet;
+use ssh_packet::{client, decode};
+fn main() -> u8 {
+    let packet = match client(&[42u8; 16], &[99u8; 11]) { Ok(value) => value, Err(_) => return 1 };
+    if packet.len() % 8 != 0 || packet[4] < 4 || packet[4] > 11 { return 2; }
+    for index in 0..16 { if packet[6 + index] != 42 { return 3; } }
+    let (kex, keys) = match decode(&packet) { Ok(value) => value, Err(_) => return 4 };
+    if kex.len() != 3 || keys.len() != 4 || kex[0].as_str() != "mlkem768x25519-sha256" || keys[0].as_str() != "ssh-ed25519" { return 5; }
+    if client(&[0u8; 15], &[0u8; 11]).is_ok() || client(&[0u8; 16], &[]).is_ok() { return 6; }
+    let mut bad = packet.clone(); bad.pop(); if decode(&bad).is_ok() { return 7; }
+    bad = packet.clone(); bad[4] = 3; if decode(&bad).is_ok() { return 8; }
+    bad = packet.clone(); bad[4] = 255; if decode(&bad).is_ok() { return 9; }
+    if decode(&[0, 0, 0, 0, 0]).is_ok() || decode(&[0, 0]).is_ok() { return 10; }
+    if kex[1].as_str() != "sntrup761x25519-sha512" || kex[2].as_str() != "curve25519-sha256" || keys[1].as_str() != "rsa-sha2-512" || keys[2].as_str() != "rsa-sha2-256" || keys[3].as_str() != "ecdsa-sha2-nistp256" { return 11; }
+    for index in (packet.len() - packet[4] as usize)..packet.len() { if packet[index] != 99 { return 12; } }
+    bad = packet.clone(); bad[5] = 21; if decode(&bad).is_ok() { return 13; }
+    bad = packet.clone(); bad.push(0); if decode(&bad).is_ok() { return 14; }
+    bad = packet.clone(); bad[0] = 255; if decode(&bad).is_ok() { return 15; }
+    0
+}

@@ -1,0 +1,17 @@
+mod tls_env_paths;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+fn hex(path: &Path) -> String {
+    let mut out = String::new();
+    for b in path.as_os_str().as_bytes() { out.push_str(&format!("{:02x}", b)); }
+    out
+}
+fn main() {
+    let paths = tls_env_paths::from_env();
+    println!("override={}", tls_env_paths::overridden(&paths));
+    match &paths.file {
+        Some(path) => println!("file={}", hex(path)),
+        None => println!("file=none"),
+    }
+    for dir in &paths.dirs { println!("dir={}", hex(dir)); }
+}

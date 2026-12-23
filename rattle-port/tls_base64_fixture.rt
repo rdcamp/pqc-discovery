@@ -1,0 +1,15 @@
+mod tls_base64;
+fn main() -> u8 {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() != 2 { return 2; }
+    let input = match std::fs::read(&args[1]) { Ok(b) => b, Err(_) => return 3 };
+    match tls_base64::decode(&input) {
+        Ok(bytes) => {
+            let mut hex = String::new();
+            for b in bytes { hex.push_str(&format!("{:02x}", b)); }
+            println!("ok:{}", hex);
+        }
+        Err(_) => println!("err"),
+    }
+    0
+}

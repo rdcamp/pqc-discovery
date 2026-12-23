@@ -1,0 +1,37 @@
+// Experimental public-data base64 decoder for PEM comparison. Not integrated.
+fn value(c: u8) -> Option<u8> {
+    if c >= b'A' && c <= b'Z' { Some(c - b'A') }
+    else if c >= b'a' && c <= b'z' { Some(c - b'a' + 26) }
+    else if c >= b'0' && c <= b'9' { Some(c - b'0' + 52) }
+    else if c == b'+' { Some(62) }
+    else if c == b'/' { Some(63) }
+    else if c == b'=' { Some(64) }
+    else { None }
+}
+pub fn decode(data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut chars: Vec<u8> = Vec::new();
+    for c in data {
+        if (*c >= 9 && *c <= 13) || *c == 32 { continue; }
+        match value(*c) { Some(v) => chars.push(v), None => return Err("invalid character".into()) }
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let remaining = chars.len() - i;
+        let n = if remaining >= 4 { 4 } else { remaining };
+        if n < 2 { return Err("invalid length".into()); }
+        let a = chars[i] as u32;
+        let b = chars[i + 1] as u32;
+        if a >= 64 || b >= 64 { return Err("invalid padding".into()); }
+        let c = if n >= 3 { chars[i + 2] as u32 } else { 64 };
+        let d = if n >= 4 { chars[i + 3] as u32 } else { 64 };
+        if c == 64 && n == 3 { return Err("invalid padding".into()); }
+        if c == 64 && d < 64 { return Err("invalid padding".into()); }
+        if (c == 64 || d == 64) && remaining > 4 { return Err("premature padding".into()); }
+        out.push(((a << 2) | (b >> 4)) as u8);
+        if c < 64 { out.push(((b << 4) | (c >> 2)) as u8); }
+        if d < 64 { out.push(((c << 6) | d) as u8); }
+        i += n;
+    }
+    Ok(out)
+}

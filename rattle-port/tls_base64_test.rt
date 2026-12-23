@@ -1,0 +1,18 @@
+mod tls_base64;
+fn main() -> u8 {
+    assert_eq!(tls_base64::decode(b"").unwrap(), vec![]);
+    assert_eq!(tls_base64::decode(b"TQ==").unwrap(), b"M".to_vec());
+    assert_eq!(tls_base64::decode(b"TQ").unwrap(), b"M".to_vec());
+    assert_eq!(tls_base64::decode(b"TWE=").unwrap(), b"Ma".to_vec());
+    assert_eq!(tls_base64::decode(b"TWE").unwrap(), b"Ma".to_vec());
+    assert_eq!(tls_base64::decode(b"TWFu").unwrap(), b"Man".to_vec());
+    assert_eq!(tls_base64::decode(b" \tT\nW\rF\x0bu\x0c").unwrap(), b"Man".to_vec());
+    assert_eq!(tls_base64::decode(b"AP8=").unwrap(), vec![0u8, 255u8]);
+    assert!(tls_base64::decode(b"T").is_err());
+    assert!(tls_base64::decode(b"T=Fu").is_err());
+    assert!(tls_base64::decode(b"TQ=A").is_err());
+    assert!(tls_base64::decode(b"TQ==AAAA").is_err());
+    assert!(tls_base64::decode(b"TQ=").is_err());
+    assert!(tls_base64::decode(b"TW?u").is_err());
+    0
+}

@@ -1,0 +1,115 @@
+mod cli_help;
+// Incomplete entry point; unsupported discovery combinations fail closed.
+mod endpoint;
+mod cidr;
+mod target_set;
+mod cli_args_test;
+mod input;
+mod target_collect;
+mod nmap_model;
+mod xml_events_mac;
+mod nmap_xml_mac;
+mod target_collect_mac;
+mod report;
+mod inventory;
+mod process_mac;
+mod inventory_collect_mac;
+mod cbom;
+mod cbom_metadata;
+mod cbom_metadata_mac;
+mod cbom_generate_mac;
+mod local_flow;
+mod platform_mac;
+mod ssh_packet;
+mod ssh_kex;
+mod ssh_finding;
+mod ssh_exchange_io;
+mod ssh_deadline_io;
+mod resolver;
+mod ssh_resolved_io;
+mod ssh_scan_resolved;
+mod ssh_scan_resolved_mac;
+mod ssh_resolved_flow;
+mod ssh_local_flow;
+mod tls_finding;
+mod tls_owner_mac;
+mod tls_der_store_mac;
+mod tls_base64;
+mod tls_pem;
+mod tls_env_paths;
+mod tls_dir_read_mac;
+mod tls_single_read_mac;
+mod tls_pinned_env_pem;
+mod tls_native_roots_mac;
+mod tls_root_select_mac;
+mod tls_trust_inputs_mac;
+mod tcp_deadline;
+mod tls_identity_mac;
+mod tls_deadline_mac;
+mod tls_cert_chain_mac;
+mod tls_cert_classify;
+mod tls_cert_evidence_mac;
+mod tls_negotiated_mac;
+mod tls_cert_name_mac;
+mod tls_cert_time_mac;
+mod tls_cert_oid_mac;
+mod tls_observe_mac;
+mod tls_resolved_flow;
+fn main() -> u8 {
+    let args: Vec<String> = std::env::args().collect();
+    // Validate the prefix before reacting to help/version, without doing I/O.
+    for i in 1..args.len() {
+        if args[i] == "--help" || args[i] == "-h" || args[i] == "--version" || args[i] == "-V" {
+            if cli_args_test::parse_args(&args[..i]).is_ok() {
+                if args[i] == "--help" || args[i] == "-h" { println!("{}", cli_help::help()); }
+                else { println!("pqc-discovery Rattle port (incomplete, unversioned)"); }
+                return 0;
+            }
+            break;
+        }
+    }
+    let cli = match cli_args_test::parse_args(&args) {
+        Ok(cli) => cli,
+        Err(e) => { eprintln!("argument error: {}", e); return 2; },
+    };
+    if !cli.nmap_xml.is_empty() { eprintln!("Experimental Nmap XML import: not validated for untrusted inputs or production"); }
+    if cli.local && cli.tls.is_empty() && cli.ssh.is_empty() && cli.targets.is_empty() && cli.nmap_xml.is_empty() && cli.ca_file.is_none() {
+        let (os, arch) = match platform_mac::labels() { Ok(value) => value, Err(e) => { eprintln!("platform error: {}", e); return 2; } };
+        let (output, status) = match local_flow::run_with_programs(&args, &os, &arch, "ssh", "openssl", "sshd") { Ok(value) => value, Err(e) => { eprintln!("local inventory error: {}", e); return 2; } };
+        print!("{}", output);
+        return status;
+    }
+    let targets = match target_collect_mac::collect(&cli) {
+        Ok(t) => t,
+        Err(e) => { eprintln!("target error: {}", e); return 2; },
+    };
+    if targets.tls.is_empty() && targets.ssh.is_empty() && !cli.local {
+        eprintln!("no targets found; specify --tls, --ssh, --targets, --nmap-xml, or --local");
+        return 2;
+    }
+    if cli.ca_file.is_some() && targets.tls.is_empty() {
+        eprintln!("--ca-file requires at least one TLS target");
+        return 2;
+    }
+    if cli.local && targets.tls.is_empty() && !targets.ssh.is_empty() && cli.ca_file.is_none() {
+        eprintln!("Experimental SSH and local inventory port: results are not yet validated for production");
+        let (os, arch) = match platform_mac::labels() { Ok(value) => value, Err(e) => { eprintln!("platform error: {}", e); return 2; } };
+        let (output, status) = match ssh_local_flow::run_with_programs(&cli, &targets, &os, &arch, "ssh", "openssl", "sshd") { Ok(value) => value, Err(e) => { eprintln!("flow error: {}", e); return 2; } };
+        print!("{}", output);
+        return status;
+    }
+    if !cli.local && targets.tls.is_empty() && !targets.ssh.is_empty() && cli.ca_file.is_none() {
+        eprintln!("Experimental SSH-only port: results are not yet validated for production");
+        let (output, status) = match ssh_resolved_flow::run_collected(&cli, &targets) { Ok(value) => value, Err(e) => { eprintln!("SSH error: {}", e); return 2; } };
+        print!("{}", output);
+        return status;
+    }
+    if !cli.local && !targets.tls.is_empty() && targets.ssh.is_empty() {
+        eprintln!("Experimental TLS observation: diagnostic only, not peer authentication or production-ready");
+        let (output, status) = match tls_resolved_flow::run_collected(&cli, &targets) { Ok(value) => value, Err(e) => { eprintln!("TLS error: {}", e); return 2; } };
+        println!("{}", output);
+        return status;
+    }
+    eprintln!("Rattle port is incomplete: this combination or MCP is not wired to this entry point");
+    2
+}
