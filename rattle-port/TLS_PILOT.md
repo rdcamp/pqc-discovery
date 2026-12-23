@@ -22,12 +22,13 @@ FFI ownership and ABI, failure paths, deadlines, trust-policy equivalence, diver
 ## Automated fixture matrix
 
 `.github/workflows/rattle-tls-pilot.yml` is configured for pushes to
-`tls-pilot-validation` and manual dispatch when the workflow is present on
-the default branch. It uses a GitHub-hosted macOS 15 ARM runner, Rattle Mac
-0.1.1 from a pinned Homebrew tap revision, Homebrew OpenSSL@4, and locked
-Rust fixture dependencies. It checks for the OpenSSL 4 dylibs used by the
-prototype and fails if prerequisites are unavailable.
-
+`tls-pilot-validation` and manual dispatch when present on the default
+branch. It uses a GitHub-hosted macOS 15 ARM runner and fetches locked
+Rust fixture dependencies. It no longer provisions Rattle Mac or
+OpenSSL; the scripts still require those tools and the expected OpenSSL
+4 dylibs. The hosted workflow is therefore not currently self-sufficient.
+The first hosted run failed at the tap pin fetch before the tests ran.
+`
 The job runs `tls_empty_roots_test.sh`, `tls_observe_diff_test.sh`, and
 `tls_observe_hybrid_diff_test.sh` separately, including their negative
 controls, and checks that the fixture lockfile did not change. The scripts

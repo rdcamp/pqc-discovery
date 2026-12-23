@@ -22,18 +22,6 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           test "$(brew --prefix)" = /opt/homebrew
-      - name: Install test dependencies
-        run: |
-          brew update
-          brew tap saadfikri/tap
-          git -C "$(brew --repo saadfikri/tap)" fetch --no-tags origin f0a35d6b71cc856788198e97d18b567939cdc19f
-          git -C "$(brew --repo saadfikri/tap)" checkout --detach f0a35d6b71cc856788198e97d18b567939cdc19f
-          brew install saadfikri/tap/rattle-mac openssl@4
-          test "$(rattle-mac version)" = "rattle-mac 0.1.1"
-          test -r /opt/homebrew/opt/openssl/lib/libcrypto.4.dylib
-          test -r /opt/homebrew/opt/openssl/lib/libssl.4.dylib
-          /opt/homebrew/opt/openssl/bin/openssl version
-          cargo --version
       - name: Fetch locked Rust fixture dependencies
         run: cargo fetch --locked --manifest-path rattle-port/rust-fixture/Cargo.toml
       - name: Empty and unavailable roots
