@@ -44,5 +44,7 @@ jobs:
         run: sh rattle-port/tls_observe_hybrid_diff_test.sh
       - name: TLS handshake deadlines
         run: sh rattle-port/tls_deadline_test.sh
+      - name: Unavailable TLS selection
+        run: sh rattle-port/tls_unavailable_finding_test.sh
       - name: Verify fixture lockfile
         run: git diff --exit-code -- rattle-port/rust-fixture/Cargo.lock
