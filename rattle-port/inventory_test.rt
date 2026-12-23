@@ -1,0 +1,30 @@
+// Local, deterministic inventory mapping checks; no commands are executed.
+mod report;
+mod inventory;
+
+fn main() -> u8 {
+    let os = inventory::operating_system("macos", "aarch64");
+    if os.target.as_str() != "local" || os.probe.as_str() != "operating_system" { return 1; }
+    if let report::Status::Observed = os.status {} else { return 2; }
+    if let Some(value) = os.evidence.get("architecture") { if value.as_str() != "aarch64" { return 3; } } else { return 4; }
+    let version = inventory::version("ssh", Ok("OpenSSH fixture".into()));
+    if version.probe.as_str() != "ssh_version" { return 5; }
+    if let Some(value) = version.evidence.get("version") { if value.as_str() != "OpenSSH fixture" { return 6; } } else { return 7; }
+    let empty = inventory::version("openssl", Ok("".into()));
+    if let report::Status::Unknown = empty.status {} else { return 8; }
+    let failure = inventory::version("ssh", Err("timed out".into()));
+    if let Some(value) = failure.evidence.get("error") { if value.as_str() != "timed out" { return 9; } } else { return 10; }
+    let config = inventory::sshd_config(Ok("ciphers first\nignored value\nciphers second\nmacs hmac-sha2-256\nkexalgorithms hybrid\nhostkeyalgorithms ssh-ed25519".into()));
+    if let report::Priority::Review = config.priority {} else { return 11; }
+    if config.evidence.len() != 4 { return 12; }
+    if let Some(value) = config.evidence.get("ciphers") { if value.as_str() != "second" { return 13; } } else { return 14; }
+    let missing = inventory::sshd_config(Ok("ignored value\nciphers\twrong-separator".into()));
+    if let report::Status::Unknown = missing.status {} else { return 15; }
+    let failed = inventory::sshd_config(Err("cannot run".into()));
+    if let Some(value) = failed.evidence.get("error") { if value.as_str() != "cannot run" { return 16; } } else { return 17; }
+    let observed = report::Report::new(vec![os, version, config]);
+    if observed.fails_high_gate() || !observed.render_json().contains("OpenSSH fixture") || !observed.render_text().contains("sshd_configuration") { return 18; }
+    let unknown = report::Report::new(vec![empty, failure, missing, failed]);
+    if !unknown.fails_high_gate() { return 19; }
+    0
+}

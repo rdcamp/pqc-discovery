@@ -1,0 +1,42 @@
+// Structured Nmap observations only; no XML parsing or network I/O.
+use crate::target_set::TargetSet;
+use std::net::IpAddr;
+#[derive(Drop)]
+pub struct Address { pub address: String, pub kind: String }
+#[derive(Drop)]
+pub struct Service { pub name: String, pub tunnel: String }
+#[derive(Drop)]
+pub struct Port { pub protocol: String, pub port: u16, pub state: String, pub service: Option<Service> }
+#[derive(Drop)]
+pub struct Host { pub state: String, pub addresses: Vec<Address>, pub ports: Vec<Port> }
+pub fn add_hosts(targets: &mut TargetSet, hosts: &Vec<Host>, source: &str) -> Result<(), String> {
+    let mut services = 0;
+    for host in hosts {
+        if host.state != "up" { continue; }
+        let mut addresses = Vec::new();
+        for address in &host.addresses {
+            if address.kind != "ipv4" && address.kind != "ipv6" { continue; }
+            let ip = match address.address.parse::<IpAddr>() {
+                Ok(v) => v,
+                Err(_) => return Err(format!("invalid Nmap IP address in {}", source)),
+            };
+            if (address.kind == "ipv4") != ip.is_ipv4() { return Err(format!("Nmap address type does not match IP address in {}", source)); }
+            addresses.push(ip);
+        }
+        for port in &host.ports {
+            if port.protocol != "tcp" || port.state != "open" { continue; }
+            let service = match &port.service { Some(v) => v, None => continue };
+            let protocol = if service.name == "ssh" { "ssh" }
+                else if service.tunnel == "ssl" || service.name == "https" || service.name == "https-alt" || service.name == "ssl" { "tls" }
+                else { continue };
+            if port.port == 0 || addresses.is_empty() { return Err(format!("open Nmap service in {} has no valid IP address or port", source)); }
+            for ip in &addresses {
+                let spec = if ip.is_ipv6() { format!("[{}]:{}", ip, port.port) } else { format!("{}:{}", ip, port.port) };
+                if let Err(e) = targets.add(protocol, &spec) { return Err(e); }
+            }
+            services += 1;
+        }
+    }
+    if services == 0 { return Err(format!("Nmap XML from {} contains no recognized open TCP SSH or TLS services", source)); }
+    Ok(())
+}

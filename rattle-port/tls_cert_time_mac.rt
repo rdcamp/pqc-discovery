@@ -1,0 +1,44 @@
+// Experimental OpenSSL 4 certificate time extraction; not an authentication API.
+#[derive(Drop)]
+#[repr(C)]
+struct Tm {
+    sec: i32, min: i32, hour: i32, mday: i32, mon: i32, year: i32,
+    wday: i32, yday: i32, isdst: i32, gmtoff: i64, zone: *const u8,
+}
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+fn format_tm(t: &Tm) -> Result<(String, String), String> {
+    if t.year < -1900 || t.year > 8099 || t.mon < 0 || t.mon > 11 || t.mday < 1 || t.mday > 31 || t.hour < 0 || t.hour > 23 || t.min < 0 || t.min > 59 || t.sec < 0 || t.sec > 59 { return Err("invalid certificate time fields".into()); }
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let year = t.year + 1900;
+    let day = if t.mday < 10 { format!(" {}", t.mday) } else { format!("{}", t.mday) };
+    let display = format!("{} {} {:02}:{:02}:{:02} {} +00:00", months[t.mon as usize], day, t.hour, t.min, t.sec, year);
+    let rfc = format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", year, t.mon + 1, t.mday, t.hour, t.min, t.sec);
+    Ok((display, rfc))
+}
+// h and ssl must be live pointers from the same OpenSSL 4 library. macOS ABI only.
+pub unsafe fn peer_not_after(h: *mut u8, ssl: *mut u8) -> Result<(String, String), String> {
+    if h.is_null() || ssl.is_null() { return Err("null OpenSSL input".into()); }
+    let crypto = unsafe { dlopen(b"/opt/homebrew/opt/openssl/lib/libcrypto.4.dylib\0".as_ptr(), 1) };
+    if crypto.is_null() { return Err("libcrypto unavailable".into()); }
+    let a = unsafe { dlsym(h, b"SSL_get1_peer_certificate\0".as_ptr()) };
+    let b = unsafe { dlsym(crypto, b"X509_free\0".as_ptr()) };
+    let c = unsafe { dlsym(crypto, b"X509_get0_notAfter\0".as_ptr()) };
+    let d = unsafe { dlsym(crypto, b"ASN1_TIME_to_tm\0".as_ptr()) };
+    if a.is_null() || b.is_null() || c.is_null() || d.is_null() { unsafe { dlclose(crypto); } return Err("OpenSSL time symbol unavailable".into()); }
+    let get_cert: unsafe extern "C" fn(*const u8) -> *mut u8 = unsafe { std::mem::transmute(a) };
+    let free_cert: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(b) };
+    let get_time: unsafe extern "C" fn(*const u8) -> *const u8 = unsafe { std::mem::transmute(c) };
+    let to_tm: unsafe extern "C" fn(*const u8, *mut Tm) -> i32 = unsafe { std::mem::transmute(d) };
+    let cert = unsafe { get_cert(ssl) };
+    if cert.is_null() { unsafe { dlclose(crypto); } return Err("no peer certificate".into()); }
+    let time = unsafe { get_time(cert) };
+    let mut t = Tm { sec: 0, min: 0, hour: 0, mday: 0, mon: 0, year: 0, wday: 0, yday: 0, isdst: 0, gmtoff: 0, zone: std::ptr::null() };
+    let ok = if time.is_null() { 0 } else { unsafe { to_tm(time, &mut t) } };
+    let result = if ok == 1 { format_tm(&t) } else { Err("invalid certificate notAfter".into()) };
+    unsafe { free_cert(cert); dlclose(crypto); }
+    result
+}

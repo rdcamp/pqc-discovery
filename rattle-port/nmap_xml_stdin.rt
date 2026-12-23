@@ -1,0 +1,17 @@
+// Local parser fixture; does not contact endpoints.
+mod endpoint;
+mod cidr;
+mod target_set;
+mod nmap_model;
+mod xml_events_mac;
+mod nmap_xml_mac;
+mod input;
+fn main() -> u8 {
+    let xml = match input::read_stdin() { Ok(v) => v, Err(_) => return 2 };
+    let hosts = match nmap_xml_mac::parse(&xml) { Ok(v) => v, Err(_) => return 2 };
+    let mut t = target_set::TargetSet::new(100);
+    if nmap_model::add_hosts(&mut t, &hosts, "fixture").is_err() { return 2; }
+    for e in &t.tls { println!("tls {} {}", e.host, e.port); }
+    for e in &t.ssh { println!("ssh {} {}", e.host, e.port); }
+    0
+}

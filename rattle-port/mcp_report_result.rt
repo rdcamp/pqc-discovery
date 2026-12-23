@@ -1,0 +1,34 @@
+// Pure response wrapper only; does not scan, dispatch, or validate an endpoint.
+use crate::json_parse::{self, Json};
+use crate::mcp_envelope::Envelope;
+use crate::report::json_quote;
+fn compact_valid_json(input: &str) -> Result<String, String> {
+    if json_parse::parse_json(input).is_err() { return Err("invalid report JSON".to_string()); }
+    let mut out = String::new();
+    let mut quoted = false;
+    let mut escaped = false;
+    for c in input.chars() {
+        if quoted {
+            out.push(c);
+            if escaped { escaped = false; }
+            else if c == '\\' { escaped = true; }
+            else if c == '"' { quoted = false; }
+        } else if c == '"' {
+            quoted = true;
+            out.push(c);
+        } else if c != ' ' && c != '\n' && c != '\r' && c != '\t' {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+pub fn success(e: &Envelope, report_json: &str) -> Result<Option<String>, String> {
+    let id = match &e.id {
+        None => return Ok(None),
+        Some(Json::Text(s)) => json_quote(s),
+        Some(Json::Number(n)) => n.to_string(),
+        _ => return Err("invalid id".to_string()),
+    };
+    let compact = compact_valid_json(report_json)?;
+    Ok(Some(format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":{}}}],\"isError\":false}}}}", id, json_quote(&compact))))
+}

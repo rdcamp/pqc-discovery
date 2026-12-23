@@ -1,0 +1,26 @@
+// Experimental SSH connector with bounded-wait name resolution; caller supplies entropy.
+use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::time::{Duration, Instant};
+use crate::{endpoint, resolver, ssh_deadline_io};
+pub fn exchange_resolved(r: &mut resolver::Resolver, ep: &endpoint::Endpoint, timeout_ms: u64, cookie: &[u8], entropy: &[u8]) -> Result<(String, Vec<String>, Vec<String>), String> {
+    let start = Instant::now();
+    if timeout_ms == 0 { return Err("operation timed out".into()); }
+    let addresses = match ep.host.parse::<IpAddr>() {
+        Ok(ip) => vec![SocketAddr::new(ip, ep.port)],
+        Err(_) => match r.resolve(ep.host.clone(), ep.port, start, timeout_ms) { Ok(v) => v, Err(e) => return Err(e) }
+    };
+    exchange_addresses(addresses, start, timeout_ms, cookie, entropy)
+}
+pub fn exchange_addresses(addresses: Vec<SocketAddr>, start: Instant, timeout_ms: u64, cookie: &[u8], entropy: &[u8]) -> Result<(String, Vec<String>, Vec<String>), String> {
+    let mut last = "connect to SSH endpoint: no addresses".to_string();
+    for addr in addresses {
+        let elapsed = start.elapsed().as_millis();
+        if elapsed >= timeout_ms as u128 { return Err("operation timed out".into()); }
+        match TcpStream::connect_timeout(&addr, Duration::from_millis(timeout_ms - elapsed as u64)) {
+            Ok(stream) => return ssh_deadline_io::exchange_from(stream, start, timeout_ms, cookie, entropy),
+            Err(e) => last = format!("connect to SSH endpoint: {}", e)
+        }
+    }
+    if start.elapsed().as_millis() >= timeout_ms as u128 { return Err("operation timed out".into()); }
+    Err(last)
+}

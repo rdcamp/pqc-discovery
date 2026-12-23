@@ -1,0 +1,20 @@
+// Synthetic adapter for the experimental directory reader.
+mod tls_dir_read_mac;
+use std::io::Write;
+fn sync(stage: u8) -> Result<(), String> {
+    if stage == 0 { println!("ready"); } else if stage == 1 { println!("enumerated"); } else { return Err("invalid stage".into()); }
+    std::io::stdout().flush().map_err(|e| format!("flush: {}", e))?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).map_err(|e| format!("input: {}", e))?;
+    Ok(())
+}
+fn run() -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> {
+    let path = std::env::args_os().nth(1).ok_or("missing directory")?;
+    tls_dir_read_mac::read_directory(path.as_os_str(), 256, 1024, 8192, sync)
+}
+fn main() {
+    match run() {
+        Ok(items) => for (name, data) in items { let mut n = String::new(); let mut d = String::new(); for b in name { n.push_str(&format!("{:02x}", b)); } for b in data { d.push_str(&format!("{:02x}", b)); } println!("item={}:{}", n, d); },
+        Err(e) => println!("rejected: {}", e),
+    }
+}

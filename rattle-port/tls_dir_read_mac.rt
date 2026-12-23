@@ -1,0 +1,109 @@
+// Isolated macOS ARM64 enumerate-and-open diagnostic; not a trust loader.
+use std::io::Read;
+use std::fs::File;
+use std::os::unix::io::FromRawFd;
+use std::os::unix::ffi::OsStrExt;
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+struct Library(*mut u8);
+impl Drop for Library { fn drop(&mut self) { unsafe { dlclose(self.0); } } }
+struct Directory { ptr: *mut u8, close: unsafe extern "C" fn(*mut u8) -> i32 }
+impl Drop for Directory { fn drop(&mut self) { unsafe { (self.close)(self.ptr); } } }
+// This rejects unknown hosts before interpreting the host-specific dirent layout.
+// Safety: h must be a live libSystem handle (or the equivalent test double).
+pub unsafe fn supported_host(h: *mut u8) -> bool {
+    let sym = unsafe { dlsym(h, b"sysctlbyname\0".as_ptr()) };
+    if sym.is_null() { return false; }
+    let ctl: unsafe extern "C" fn(*const u8, *mut u8, *mut usize, *const u8, usize) -> i32 = unsafe { std::mem::transmute(sym) };
+    let mut os = [0u8; 64];
+    let mut n = os.len();
+    if unsafe { ctl(b"kern.ostype\0".as_ptr(), os.as_mut_ptr(), &mut n, std::ptr::null(), 0) } != 0 || n != 7 || &os[..n] != b"Darwin\0" { return false; }
+    let mut machine = [0u8; 64];
+    n = machine.len();
+    if unsafe { ctl(b"hw.machine\0".as_ptr(), machine.as_mut_ptr(), &mut n, std::ptr::null(), 0) } != 0 || n != 6 || &machine[..n] != b"arm64\0" { return false; }
+    let mut translated = -1i32;
+    n = std::mem::size_of::<i32>();
+    if unsafe { ctl(b"sysctl.proc_translated\0".as_ptr(), &mut translated as *mut i32 as *mut u8, &mut n, std::ptr::null(), 0) } != 0 || n != std::mem::size_of::<i32>() || translated != 0 { return false; }
+    true
+}
+// Experimental only: hook phases are for synthetic tests, not CLI integration.
+pub fn read_directory(path: &std::ffi::OsStr, max_entries: usize, max_file: usize, max_total: usize, sync: fn(u8) -> Result<(), String>) -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> {
+    if max_entries > 256 || max_file > 16 * 1024 * 1024 || max_total > 32 * 1024 * 1024 { return Err("invalid limits".into()); }
+    let mut bytes = path.as_bytes().to_vec();
+    if bytes.is_empty() || bytes.contains(&0) { return Err("invalid directory".into()); }
+    bytes.push(0);
+    let h = unsafe { dlopen(b"/usr/lib/libSystem.B.dylib\0".as_ptr(), 1) };
+    if h.is_null() { return Err("library unavailable".into()); }
+    let _lib = Library(h);
+    if !unsafe { supported_host(h) } { return Err("unsupported platform".into()); }
+    let op = unsafe { dlsym(h, b"open\0".as_ptr()) };
+    let cl = unsafe { dlsym(h, b"close\0".as_ptr()) };
+    let fdop = unsafe { dlsym(h, b"fdopendir\0".as_ptr()) };
+    let rd = unsafe { dlsym(h, b"readdir\0".as_ptr()) };
+    let cd = unsafe { dlsym(h, b"closedir\0".as_ptr()) };
+    let er = unsafe { dlsym(h, b"__error\0".as_ptr()) };
+    let df = unsafe { dlsym(h, b"dirfd\0".as_ptr()) };
+    let oa = unsafe { dlsym(h, b"openat\0".as_ptr()) };
+    if op.is_null() || cl.is_null() || fdop.is_null() || rd.is_null() || cd.is_null() || er.is_null() || df.is_null() || oa.is_null() { return Err("symbols unavailable".into()); }
+    let open: unsafe extern "C" fn(*const u8, i32) -> i32 = unsafe { std::mem::transmute(op) };
+    let close: unsafe extern "C" fn(i32) -> i32 = unsafe { std::mem::transmute(cl) };
+    let fdopendir: unsafe extern "C" fn(i32) -> *mut u8 = unsafe { std::mem::transmute(fdop) };
+    let readdir: unsafe extern "C" fn(*mut u8) -> *const u8 = unsafe { std::mem::transmute(rd) };
+    let closedir: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(cd) };
+    let error: unsafe extern "C" fn() -> *mut i32 = unsafe { std::mem::transmute(er) };
+    let dirfd: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(df) };
+    let openat: unsafe extern "C" fn(i32, *const u8, i32) -> i32 = unsafe { std::mem::transmute(oa) };
+    let fd = unsafe { open(bytes.as_ptr(), 0x21100000) };
+    if fd < 0 { return Err("directory open rejected".into()); }
+    let ptr = unsafe { fdopendir(fd) };
+    if ptr.is_null() { unsafe { close(fd); } return Err("fdopendir rejected".into()); }
+    let dir = Directory { ptr, close: closedir };
+    let ep = unsafe { error() };
+    if ep.is_null() { return Err("errno unavailable".into()); }
+    sync(0)?;
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    loop {
+        unsafe { *ep = 0; }
+        let p = unsafe { readdir(dir.ptr) };
+        if p.is_null() {
+            if unsafe { *ep } != 0 { return Err("readdir failed".into()); }
+            break;
+        }
+        // Offsets recorded from this host's SDK; not a portable dirent ABI.
+        let reclen = unsafe { (*p.add(16) as usize) | ((*p.add(17) as usize) << 8) };
+        let n = unsafe { (*p.add(18) as usize) | ((*p.add(19) as usize) << 8) };
+        if n == 0 || n > 1023 || reclen < 22 + n || reclen > 1048 { return Err("invalid dirent".into()); }
+        let name = unsafe { std::slice::from_raw_parts(p.add(21), n) };
+        if unsafe { *p.add(21 + n) } != 0 || name.contains(&0) || name.contains(&b'/') { return Err("invalid name".into()); }
+        if name == b"." || name == b".." { continue; }
+        if names.len() >= max_entries { return Err("too many entries".into()); }
+        names.push(name.to_vec());
+    }
+    names.sort();
+    let borrowed_fd = unsafe { dirfd(dir.ptr) };
+    if borrowed_fd < 0 { return Err("dirfd rejected".into()); }
+    sync(1)?;
+    let mut items: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut total = 0usize;
+    let mut previous: Option<Vec<u8>> = None;
+    for name in names {
+        if previous.as_ref() == Some(&name) { return Err("duplicate entry".into()); }
+        previous = Some(name.clone());
+        let mut key = name.clone();
+        key.push(0);
+        let child_fd = unsafe { openat(borrowed_fd, key.as_ptr(), 0x1000104) };
+        if child_fd < 0 { return Err("child open rejected".into()); }
+        let file = unsafe { File::from_raw_fd(child_fd) };
+        if !file.metadata().map_err(|e| format!("metadata: {}", e))?.is_file() { return Err("not a regular file".into()); }
+        let mut data = Vec::new();
+        file.take((max_file + 1) as u64).read_to_end(&mut data).map_err(|e| format!("read: {}", e))?;
+        if data.len() > max_file { return Err("file too large".into()); }
+        total += data.len();
+        if total > max_total { return Err("total too large".into()); }
+        items.push((name, data));
+    }
+    Ok(items)
+}

@@ -1,0 +1,9 @@
+// Local subprocess capability check only.
+use std::process::Command;
+
+fn main() -> u8 {
+    let output = match Command::new("/usr/bin/printf").arg("fixture").output() { Ok(value) => value, Err(_) => return 1 };
+    if !output.status.success() || output.stdout.as_slice() != b"fixture" { return 2; }
+    if Command::new("/this/path/does/not/exist").output().is_ok() { return 3; }
+    0
+}

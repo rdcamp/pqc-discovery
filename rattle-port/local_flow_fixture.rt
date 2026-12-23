@@ -1,0 +1,17 @@
+mod report;
+mod cli_args_test;
+mod inventory;
+mod process_mac;
+mod inventory_collect_mac;
+mod cbom;
+mod cbom_metadata;
+mod cbom_metadata_mac;
+mod cbom_generate_mac;
+mod local_flow;
+fn main() -> u8 {
+    let stub = "rattle-port/fixtures/inventory_stub.sh";
+    let args = vec!["pqc".into(), "--local".into(), "--format=json".into(), "--timeout=2".into()];
+    let (out, status) = match local_flow::run_with_programs(&args, "macos", "aarch64", stub, stub, stub) { Ok(value) => value, Err(_) => return 2 };
+    print!("{}", out);
+    status
+}

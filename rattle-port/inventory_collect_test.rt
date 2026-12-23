@@ -1,0 +1,21 @@
+// Only a local synthetic executable is run; no live host inventory.
+mod report;
+mod inventory;
+mod process_mac;
+mod inventory_collect_mac;
+fn main() -> u8 {
+    let stub = "rattle-port/fixtures/inventory_stub.sh";
+    let findings = inventory_collect_mac::collect_with_programs("fixture-os", "fixture-arch", stub, stub, stub, 2000);
+    if findings.len() != 4 { return 1; }
+    if findings[0].probe != "operating_system" || findings[1].probe != "ssh_version" || findings[2].probe != "openssl_version" || findings[3].probe != "sshd_configuration" { return 2; }
+    if let Some(v) = findings[0].evidence.get("os") { if v != "fixture-os" { return 3; } } else { return 4; }
+    if let Some(v) = findings[0].evidence.get("architecture") { if v != "fixture-arch" { return 5; } } else { return 6; }
+    if let Some(v) = findings[1].evidence.get("version") { if v != "fixture ssh" { return 7; } } else { return 8; }
+    if let Some(v) = findings[2].evidence.get("version") { if v != "fixture openssl" { return 9; } } else { return 10; }
+    if let Some(v) = findings[3].evidence.get("kexalgorithms") { if v != "fixture-kex" { return 11; } } else { return 12; }
+    if let Some(v) = findings[3].evidence.get("ciphers") { if v != "fixture-cipher" { return 13; } } else { return 14; }
+    let missing = inventory_collect_mac::collect_with_programs("os", "arch", "/not/a/real/program", "/not/a/real/program", "/not/a/real/program", 2000);
+    if missing.len() != 4 { return 15; }
+    for finding in &missing[1..] { if let report::Status::Unknown = finding.status {} else { return 16; } }
+    0
+}

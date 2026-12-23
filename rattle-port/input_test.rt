@@ -1,0 +1,13 @@
+mod input;
+use std::io::Cursor;
+fn main() -> u8 {
+    let text = match input::read_file("rattle-port/README.md") { Ok(text) => text, Err(_) => return 1 };
+    if !text.starts_with("# Rattle port") { return 2; }
+    if input::read_file("rattle-port/does-not-exist.fixture").is_ok() { return 3; }
+    let ok = Cursor::new(vec![b'a', b'\n']);
+    if input::read_bounded(ok, "fixture").unwrap() != "a\n" { return 4; }
+    if input::read_bounded(Cursor::new(vec![255u8]), "bad").is_ok() { return 5; }
+    let big = vec![b'x'; 16 * 1024 * 1024 + 1];
+    if input::read_bounded(Cursor::new(big), "big").is_ok() { return 6; }
+    0
+}

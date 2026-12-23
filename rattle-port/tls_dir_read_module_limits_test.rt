@@ -1,0 +1,20 @@
+mod tls_dir_read_mac;
+fn noop(_: u8) -> Result<(), String> { Ok(()) }
+fn fail(_: u8) -> Result<(), String> { Err("hook failed".into()) }
+fn main() {
+    let empty = std::env::args_os().nth(1).unwrap();
+    let one = std::env::args_os().nth(2).unwrap();
+    let e = empty.as_os_str();
+    let o = one.as_os_str();
+    assert!(tls_dir_read_mac::read_directory(e, 257, 0, 0, noop).unwrap_err() == "invalid limits");
+    assert!(tls_dir_read_mac::read_directory(e, 256, 16 * 1024 * 1024 + 1, 0, noop).unwrap_err() == "invalid limits");
+    assert!(tls_dir_read_mac::read_directory(e, 256, 0, 32 * 1024 * 1024 + 1, noop).unwrap_err() == "invalid limits");
+    assert!(tls_dir_read_mac::read_directory(e, 0, 0, 0, noop).unwrap().is_empty());
+    assert!(tls_dir_read_mac::read_directory(e, 1, 1, 1, fail).unwrap_err() == "hook failed");
+    assert!(tls_dir_read_mac::read_directory(o, 0, 1, 1, noop).unwrap_err() == "too many entries");
+    assert!(tls_dir_read_mac::read_directory(o, 1, 0, 1, noop).unwrap_err() == "file too large");
+    assert!(tls_dir_read_mac::read_directory(o, 1, 1, 0, noop).unwrap_err() == "total too large");
+    let items = tls_dir_read_mac::read_directory(o, 1, 1, 1, noop).unwrap();
+    assert!(items.len() == 1 && items[0].0 == b"f" && items[0].1 == b"x");
+    println!("module limits passed");
+}

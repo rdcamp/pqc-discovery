@@ -1,0 +1,23 @@
+mod report;
+mod cbom;
+use report::{Finding, Report, Status};
+
+fn main() -> u8 {
+    let unknown = Finding::unknown("host\"é".into(), "tls", "fail\n".into());
+    let compact = cbom::finding_json(&unknown);
+    if compact != "{\"target\":\"host\\\"é\",\"probe\":\"tls\",\"status\":\"unknown\",\"priority\":\"unknown\",\"evidence\":{\"error\":\"fail\\n\"},\"recommendation\":\"Investigate the probe error; PQC support is unknown.\"}" { return 1; }
+    let mut local = Finding::unknown("local".into(), "openssl_version", "none".into());
+    local.status = Status::Observed;
+    local.evidence.insert("version".into(), "OpenSSL\nv1".into());
+    let mut ssh_local = Finding::unknown("local".into(), "ssh_version", "none".into());
+    ssh_local.status = Status::Observed;
+    let report = Report::new(vec![unknown, local, ssh_local]);
+    let output = match cbom::render_subset(&report, "urn:uuid:00000000-0000-4000-8000-000000000000", "2026-01-01T00:00:00Z") { Ok(v) => v, Err(_) => return 2 };
+    let mut observed = Finding::unknown("host".into(), "tls", "x".into());
+    observed.status = Status::Observed;
+    observed.evidence.insert("certificate_subject".into(), "CN=fixture".into());
+    let certificate_report = Report::new(vec![observed]);
+    if cbom::render_subset(&certificate_report, "s", "t").is_err() { return 3; }
+    println!("{}", output);
+    0
+}

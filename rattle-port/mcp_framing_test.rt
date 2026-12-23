@@ -1,0 +1,21 @@
+mod mcp_framing;
+use std::io::Cursor;
+fn main() -> u8 {
+    let mut c = Cursor::new("a\nb\r\n\nc".as_bytes());
+    if mcp_framing::read_frame(&mut c).unwrap().unwrap() != "a" { return 1; }
+    if mcp_framing::read_frame(&mut c).unwrap().unwrap() != "b" { return 2; }
+    if mcp_framing::read_frame(&mut c).unwrap().unwrap() != "" { return 3; }
+    if mcp_framing::read_frame(&mut c).unwrap().unwrap() != "c" { return 4; }
+    if mcp_framing::read_frame(&mut c).unwrap().is_some() { return 5; }
+    let mut exact = vec![97u8; 1048576];
+    exact.push(10);
+    let mut c = Cursor::new(exact);
+    if mcp_framing::read_frame(&mut c).unwrap().unwrap().len() != 1048576 { return 6; }
+    let mut over = vec![97u8; 1048577];
+    over.push(10);
+    let mut c = Cursor::new(over);
+    if mcp_framing::read_frame(&mut c).is_ok() { return 7; }
+    let mut c = Cursor::new(vec![255u8, 10]);
+    if mcp_framing::read_frame(&mut c).is_ok() { return 8; }
+    0
+}

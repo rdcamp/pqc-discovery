@@ -1,0 +1,19 @@
+mod cbom_metadata;
+mod cbom_metadata_mac;
+fn main() -> u8 {
+    let zeros = [0u8; 16];
+    let ones = [255u8; 16];
+    let seq = [0u8,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15];
+    if cbom_metadata::serial_from_bytes(&zeros).unwrap() != "urn:uuid:00000000-0000-4000-8000-000000000000" { return 1; }
+    if cbom_metadata::serial_from_bytes(&ones).unwrap() != "urn:uuid:ffffffff-ffff-4fff-bfff-ffffffffffff" { return 2; }
+    if cbom_metadata::serial_from_bytes(&seq).unwrap() != "urn:uuid:00010203-0405-4607-8809-0a0b0c0d0e0f" { return 3; }
+    if cbom_metadata::serial_from_bytes(&seq[0..15]).is_ok() { return 4; }
+    for _ in 0..32 {
+        let value = match cbom_metadata_mac::serial() { Ok(value) => value, Err(_) => return 5 };
+        let bytes = value.as_bytes();
+        if bytes.len() != 45 || &value[0..9] != "urn:uuid:" { return 6; }
+        if bytes[17] != b'-' || bytes[22] != b'-' || bytes[27] != b'-' || bytes[32] != b'-' || bytes[23] != b'4' { return 7; }
+        if bytes[28] != b'8' && bytes[28] != b'9' && bytes[28] != b'a' && bytes[28] != b'b' { return 8; }
+    }
+    0
+}

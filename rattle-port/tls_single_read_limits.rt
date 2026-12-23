@@ -1,0 +1,19 @@
+mod tls_dir_read_mac;
+mod tls_single_read_mac;
+use std::os::unix::ffi::OsStrExt;
+fn main() {
+    let root = std::path::PathBuf::from(std::env::args_os().nth(1).unwrap());
+    let data = root.join("data");
+    let empty = root.join("empty");
+    let big = root.join("big");
+    assert_eq!(tls_single_read_mac::read_file(data.as_os_str(), 3).unwrap(), vec![0u8, 1, 255]);
+    assert!(tls_single_read_mac::read_file(data.as_os_str(), 2).is_err());
+    assert!(tls_single_read_mac::read_file(empty.as_os_str(), 0).unwrap().is_empty());
+    assert!(tls_single_read_mac::read_file(data.as_os_str(), 0).is_err());
+    assert_eq!(tls_single_read_mac::read_file(big.as_os_str(), 16 * 1024 * 1024).unwrap().len(), 16 * 1024 * 1024);
+    assert!(tls_single_read_mac::read_file(big.as_os_str(), 16 * 1024 * 1024 - 1).is_err());
+    assert!(tls_single_read_mac::read_file(data.as_os_str(), 16 * 1024 * 1024 + 1).is_err());
+    assert!(tls_single_read_mac::read_file(std::ffi::OsStr::from_bytes(b""), 1).is_err());
+    assert!(tls_single_read_mac::read_file(std::ffi::OsStr::from_bytes(b"bad\0path"), 1).is_err());
+    println!("single-read limits passed");
+}

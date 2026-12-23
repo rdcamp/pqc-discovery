@@ -1,0 +1,14 @@
+mod process_mac;
+fn main() -> u8 {
+    let result = process_mac::run("/bin/sh", &["-c", "printf 'fixture failure\\n' >&2; exit 7"], 2000);
+    match result {
+        Err(e) => if e != "/bin/sh exited exit status: 7: fixture failure" { return 1; },
+        Ok(_) => return 2,
+    }
+    let result = process_mac::run("/bin/sh", &["-c", "exit 255"], 2000);
+    match result {
+        Err(e) => if e != "/bin/sh exited exit status: 255: " { return 3; },
+        Ok(_) => return 4,
+    }
+    0
+}

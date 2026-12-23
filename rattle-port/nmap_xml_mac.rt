@@ -1,0 +1,109 @@
+// Experimental Nmap XML extraction, not wired into the CLI.
+// Relies on xml_events_mac's conservative, unaudited input restrictions.
+use crate::xml_events_mac::{self, Event};
+use crate::nmap_model::{Address, Host, Port, Service};
+fn field(e: &Event, key: &str) -> Option<String> {
+    for (k, v) in &e.attrs { if k == key { return Some(v.clone()); } }
+    None
+}
+fn required(e: &Event, key: &str) -> Result<String, String> {
+    match field(e, key) { Some(v) => Ok(v), None => Err(format!("missing Nmap attribute {}", key)) }
+}
+fn parse_port(events: &Vec<Event>, i: &mut usize) -> Result<Port, String> {
+    let start = &events[*i];
+    let protocol = match required(start, "protocol") { Ok(v) => v, Err(e) => return Err(e) };
+    let raw_port = match required(start, "portid") { Ok(v) => v, Err(e) => return Err(e) };
+    let port = match raw_port.parse::<u16>() { Ok(v) => v, Err(_) => return Err("invalid Nmap port".into()) };
+    let depth = start.depth;
+    let empty = start.empty;
+    *i += 1;
+    let mut state = None;
+    let mut service = None;
+    if !empty {
+        while *i < events.len() {
+            let e = &events[*i];
+            if e.kind == 15 && e.depth == depth && e.name == "port" { *i += 1; break; }
+            if e.kind == 1 && e.depth == depth + 1 && e.name == "state" {
+                if state.is_some() { return Err("duplicate Nmap port state".into()); }
+                state = Some(match required(e, "state") { Ok(v) => v, Err(err) => return Err(err) });
+            } else if e.kind == 1 && e.depth == depth + 1 && e.name == "service" {
+                if service.is_some() { return Err("duplicate Nmap service".into()); }
+                let name = field(e, "name").unwrap_or_default();
+                let tunnel = field(e, "tunnel").unwrap_or_default();
+                service = Some(Service { name, tunnel });
+            }
+            *i += 1;
+        }
+    }
+    let state = match state { Some(v) => v, None => return Err("missing Nmap port state".into()) };
+    Ok(Port { protocol, port, state, service })
+}
+fn parse_ports(events: &Vec<Event>, i: &mut usize) -> Result<Vec<Port>, String> {
+    let depth = events[*i].depth;
+    let empty = events[*i].empty;
+    *i += 1;
+    let mut ports = Vec::new();
+    if !empty {
+        while *i < events.len() {
+            let e = &events[*i];
+            if e.kind == 15 && e.depth == depth && e.name == "ports" { *i += 1; break; }
+            if e.kind == 1 && e.depth == depth + 1 && e.name == "port" {
+                let port = match parse_port(events, i) { Ok(v) => v, Err(err) => return Err(err) };
+                ports.push(port);
+            } else { *i += 1; }
+        }
+    }
+    Ok(ports)
+}
+fn parse_host(events: &Vec<Event>, i: &mut usize) -> Result<Host, String> {
+    let depth = events[*i].depth;
+    let empty = events[*i].empty;
+    *i += 1;
+    let mut state = None;
+    let mut addresses = Vec::new();
+    let mut ports = Vec::new();
+    let mut has_ports = false;
+    if !empty {
+        while *i < events.len() {
+            let e = &events[*i];
+            if e.kind == 15 && e.depth == depth && e.name == "host" { *i += 1; break; }
+            if e.kind == 1 && e.depth == depth + 1 && e.name == "status" {
+                if state.is_some() { return Err("duplicate Nmap host status".into()); }
+                state = Some(match required(e, "state") { Ok(v) => v, Err(err) => return Err(err) });
+                *i += 1;
+            } else if e.kind == 1 && e.depth == depth + 1 && e.name == "address" {
+                let address = match required(e, "addr") { Ok(v) => v, Err(err) => return Err(err) };
+                let kind = match required(e, "addrtype") { Ok(v) => v, Err(err) => return Err(err) };
+                addresses.push(Address { address, kind });
+                *i += 1;
+            } else if e.kind == 1 && e.depth == depth + 1 && e.name == "ports" {
+                if has_ports { return Err("duplicate Nmap ports".into()); }
+                has_ports = true;
+                ports = match parse_ports(events, i) { Ok(v) => v, Err(err) => return Err(err) };
+            } else { *i += 1; }
+        }
+    }
+    let state = match state { Some(v) => v, None => return Err("missing Nmap host status".into()) };
+    Ok(Host { state, addresses, ports })
+}
+pub fn parse(text: &str) -> Result<Vec<Host>, String> {
+    let events = match xml_events_mac::read_events(text) { Ok(v) => v, Err(err) => return Err(err) };
+    let mut i = 0;
+    while i < events.len() && events[i].kind != 1 { i += 1; }
+    if i == events.len() || events[i].depth != 0 || events[i].name != "nmaprun" {
+        return Err("Nmap XML requires nmaprun root".into());
+    }
+    let empty = events[i].empty;
+    i += 1;
+    let mut hosts = Vec::new();
+    if !empty {
+        while i < events.len() {
+            let e = &events[i];
+            if e.kind == 15 && e.depth == 0 && e.name == "nmaprun" { break; }
+            if e.kind == 1 && e.depth == 1 && e.name == "host" {
+                hosts.push(match parse_host(&events, &mut i) { Ok(v) => v, Err(err) => return Err(err) });
+            } else { i += 1; }
+        }
+    }
+    Ok(hosts)
+}

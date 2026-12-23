@@ -1,0 +1,30 @@
+mod endpoint;
+mod cidr;
+mod target_set;
+mod nmap_model;
+mod xml_events_mac;
+mod nmap_xml_mac;
+fn main() -> u8 {
+    let xml = r#"<?xml version="1.0"?><!DOCTYPE nmaprun>
+<nmaprun><host><status state="up"/><address addr="192.0.2.10" addrtype="ipv4"/>
+<ports><port protocol="tcp" portid="443"><state state="open"/><service name="https"/></port>
+<port protocol="tcp" portid="22"><state state="open"/><service name="ssh"/></port>
+<port protocol="tcp" portid="8443"><state state="open"/><service name="http" tunnel="ssl"/></port>
+<port protocol="tcp" portid="444"><state state="closed"/><service name="https"/></port>
+<port protocol="tcp" portid="80"><state state="open"/><service name="http"/></port></ports>
+</host><host><status state="down"/><address addr="2001:db8::1" addrtype="ipv6"/><ports/></host></nmaprun>"#;
+    let hosts = match nmap_xml_mac::parse(xml) { Ok(v) => v, Err(_) => return 1 };
+    if hosts.len() != 2 || hosts[0].state != "up" || hosts[0].addresses.len() != 1 || hosts[0].ports.len() != 5 { return 2; }
+    let mut targets = target_set::TargetSet::new(10);
+    if nmap_model::add_hosts(&mut targets, &hosts, "fixture").is_err() { return 3; }
+    if targets.tls.len() != 2 || targets.ssh.len() != 1 || targets.tls[0].port != 443 || targets.tls[1].port != 8443 || targets.ssh[0].port != 22 { return 4; }
+    if nmap_xml_mac::parse("<wrong/>").is_ok() { return 5; }
+    if nmap_xml_mac::parse("<nmaprun><host/></nmaprun>").is_ok() { return 6; }
+    if nmap_xml_mac::parse("<nmaprun><host><status state='up'/><status state='down'/></host></nmaprun>").is_ok() { return 7; }
+    if nmap_xml_mac::parse("<nmaprun><host><status state='up'/><address addr='x'/></host></nmaprun>").is_ok() { return 8; }
+    if nmap_xml_mac::parse("<nmaprun><host><status state='up'/><ports><port protocol='tcp' portid='99999'><state state='open'/></port></ports></host></nmaprun>").is_ok() { return 9; }
+    if nmap_xml_mac::parse("<nmaprun><host><status state='up'/><ports><port protocol='tcp' portid='22'/></ports></host></nmaprun>").is_ok() { return 10; }
+    if nmap_xml_mac::parse("<!DOCTYPE nmaprun [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><nmaprun>&x;</nmaprun>").is_ok() { return 11; }
+    if nmap_xml_mac::parse("<nmaprun><host></nmaprun>").is_ok() { return 12; }
+    0
+}

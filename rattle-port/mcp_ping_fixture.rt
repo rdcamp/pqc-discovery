@@ -1,0 +1,15 @@
+// Single-message test fixture, not an MCP server.
+mod input;
+mod json_parse;
+mod mcp_envelope;
+mod mcp_ping;
+mod report;
+fn main() -> u8 {
+    let s = match input::read_stdin() { Ok(s) => s, Err(_) => return 1 };
+    let e = match mcp_envelope::parse_envelope(&s) { Ok(e) => e, Err(_) => return 2 };
+    match mcp_ping::handle_ping(&e) {
+        Ok(Some(s)) => { println!("{}", s); 0 },
+        Ok(None) => 0,
+        Err(_) => 3,
+    }
+}

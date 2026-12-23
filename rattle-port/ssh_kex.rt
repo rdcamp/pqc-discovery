@@ -1,0 +1,81 @@
+// Local SSH KEXINIT payload parsing only; no socket I/O.
+fn read_name_list(data: &[u8], pos: &mut usize) -> Result<Vec<String>, String> {
+    if *pos > data.len() || data.len() - *pos < 4 { return Err("truncated SSH name-list length".into()); }
+    let len = ((data[*pos] as usize) << 24) | ((data[*pos + 1] as usize) << 16) | ((data[*pos + 2] as usize) << 8) | (data[*pos + 3] as usize);
+    *pos += 4;
+    if len > data.len() - *pos { return Err("truncated SSH name-list".into()); }
+    let bytes = data[*pos..*pos + len].to_vec();
+    *pos += len;
+    let names = match String::from_utf8(bytes) { Ok(s) => s, Err(_) => return Err("invalid SSH name-list".into()) };
+    if names.is_empty() { return Ok(vec![]); }
+    if names.bytes().any(|b| b < 33 || b > 126) { return Err("invalid SSH algorithm name".into()); }
+    let mut result = Vec::new();
+    for name in names.split(',') { if name.is_empty() { return Err("invalid SSH algorithm name".into()); } result.push(name.to_string()); }
+    Ok(result)
+}
+
+pub fn parse_kexinit(payload: &[u8]) -> Result<(Vec<String>, Vec<String>), String> {
+    if payload.len() < 17 || payload[0] != 20 { return Err("expected SSH_MSG_KEXINIT".into()); }
+    let mut pos = 17;
+    let kex = read_name_list(payload, &mut pos)?;
+    let host_keys = read_name_list(payload, &mut pos)?;
+    if kex.is_empty() || host_keys.is_empty() { return Err("SSH key exchange or host key algorithm list is empty".into()); }
+    for index in 0..8 { let names = read_name_list(payload, &mut pos)?; if index < 6 && names.is_empty() { return Err("required SSH algorithm list is empty".into()); } }
+    if payload.len() - pos != 5 || payload[pos] > 1 || payload[pos + 1] != 0 || payload[pos + 2] != 0 || payload[pos + 3] != 0 || payload[pos + 4] != 0 { return Err("invalid SSH KEXINIT trailer".into()); }
+    Ok((kex, host_keys))
+}
+
+pub fn is_hybrid(name: &str) -> bool { name == "mlkem768x25519-sha256" || name == "mlkem768x25519-sha256@openssh.com" || name == "sntrup761x25519-sha512" || name == "sntrup761x25519-sha512@openssh.com" }
+
+fn add_list(data: &mut Vec<u8>, names: &str) { data.extend_from_slice(&(names.len() as u32).to_be_bytes()); data.extend_from_slice(names.as_bytes()); }
+
+fn main() -> u8 {
+    let mut valid = vec![20u8];
+    valid.extend_from_slice(&[0u8; 16]);
+    add_list(&mut valid, "mlkem768x25519-sha256,curve25519-sha256");
+    add_list(&mut valid, "ssh-ed25519");
+    for _ in 0..6 { add_list(&mut valid, "x"); }
+    for _ in 0..2 { add_list(&mut valid, ""); }
+    valid.extend_from_slice(&[0u8; 5]);
+    match parse_kexinit(&valid) { Ok((kex, hosts)) => { if kex.len() != 2 || hosts.len() != 1 || !is_hybrid(&kex[0]) { return 1; } }, Err(_) => return 2 }
+    if is_hybrid("curve25519-sha256") || !is_hybrid("sntrup761x25519-sha512@openssh.com") { return 3; }
+    let mut bad = valid.clone();
+    bad[0] = 21;
+    if parse_kexinit(&bad).is_ok() { return 4; }
+    bad = valid.clone();
+    bad.pop();
+    if parse_kexinit(&bad).is_ok() { return 5; }
+    let mut pos = 0;
+    if read_name_list(&[0, 0, 0, 3, 97, 44, 44], &mut pos).is_ok() { return 6; }
+    pos = 0;
+    if read_name_list(&[0, 0, 0, 4, 97], &mut pos).is_ok() { return 7; }
+    let last = valid.len();
+    bad = valid.clone();
+    bad[last - 5] = 1;
+    if parse_kexinit(&bad).is_err() { return 8; }
+    bad[last - 5] = 2;
+    if parse_kexinit(&bad).is_ok() { return 9; }
+    bad = valid.clone();
+    bad[last - 1] = 1;
+    if parse_kexinit(&bad).is_ok() { return 10; }
+    bad = valid.clone();
+    bad[17] = 255; bad[18] = 255; bad[19] = 255; bad[20] = 255;
+    if parse_kexinit(&bad).is_ok() { return 11; }
+    pos = 0;
+    if read_name_list(&[0, 0, 0, 0], &mut pos).is_err() || pos != 4 { return 12; }
+    pos = 0;
+    if read_name_list(&[0, 0, 0], &mut pos).is_ok() { return 13; }
+    pos = 0;
+    if read_name_list(&[0, 0, 0, 2, 97, 44], &mut pos).is_ok() { return 14; }
+    pos = 0;
+    if read_name_list(&[0, 0, 0, 3, 97, 44, 44], &mut pos).is_ok() { return 15; }
+    pos = 0;
+    if read_name_list(&[0, 0, 0, 1, 0], &mut pos).is_ok() { return 16; }
+    pos = 0;
+    if read_name_list(&[0, 0, 0, 1, 127], &mut pos).is_ok() { return 17; }
+    pos = 0;
+    if read_name_list(&[0, 0, 0, 1, 255], &mut pos).is_ok() { return 18; }
+    if !is_hybrid("mlkem768x25519-sha256@openssh.com") || !is_hybrid("sntrup761x25519-sha512") { return 19; }
+    if is_hybrid("mlkem768x25519-sha256x") { return 20; }
+    0
+}

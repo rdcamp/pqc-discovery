@@ -1,0 +1,12 @@
+mod endpoint;
+mod cidr;
+mod target_set;
+mod cli_args_test;
+mod input;
+mod target_collect;
+fn main() -> u8 {
+    let args = vec!["pqc".into(), "--targets=-".into()];
+    let cli = cli_args_test::parse_args(&args).unwrap();
+    let t = match target_collect::collect(&cli) { Ok(t) => t, Err(_) => return 1 };
+    if t.tls.len() == 1 && t.tls[0].host == "fixture.test" && t.tls[0].port == 443 { 0 } else { 2 }
+}

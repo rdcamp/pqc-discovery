@@ -1,0 +1,41 @@
+// Experimental inventory-only observation over an already connected stream.
+// The verification callback continues errors. Never use this for authentication.
+use std::{collections::BTreeMap, net::TcpStream, os::unix::io::AsRawFd, time::Instant};
+unsafe extern "C" {
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+}
+unsafe extern "C" fn inventory_callback(_ok: i32, _ctx: *mut u8) -> i32 { 1 }
+pub fn observe(stream: &TcpStream, host: &str, roots: Option<&Vec<Vec<u8>>>, hybrid: bool, start: Instant, timeout_ms: u64, lib_path: &str) -> Result<(BTreeMap<String, String>, i64), String> {
+    let mut owner = unsafe { crate::tls_owner_mac::Owner::open_path(lib_path) }?;
+    let h = owner.handle();
+    let ctx = owner.ctx();
+    let fd_p = unsafe { dlsym(h, b"SSL_set_fd\0".as_ptr()) };
+    let verify_p = unsafe { dlsym(h, b"SSL_CTX_set_verify\0".as_ptr()) };
+    let result_p = unsafe { dlsym(h, b"SSL_get_verify_result\0".as_ptr()) };
+    if fd_p.is_null() || verify_p.is_null() || result_p.is_null() { return Err("missing OpenSSL symbol".into()); }
+    let set_fd: unsafe extern "C" fn(*mut u8, i32) -> i32 = unsafe { std::mem::transmute(fd_p) };
+    let set_verify: unsafe extern "C" fn(*mut u8, i32, unsafe extern "C" fn(i32, *mut u8) -> i32) = unsafe { std::mem::transmute(verify_p) };
+    let get_result: unsafe extern "C" fn(*mut u8) -> i64 = unsafe { std::mem::transmute(result_p) };
+    if hybrid {
+        let p = unsafe { dlsym(h, b"SSL_CTX_ctrl\0".as_ptr()) };
+        if p.is_null() { return Err("missing group control".into()); }
+        let ctrl: unsafe extern "C" fn(*mut u8, i32, i64, *mut u8) -> i64 = unsafe { std::mem::transmute(p) };
+        if unsafe { ctrl(ctx, 92, 0, b"X25519MLKEM768\0".as_ptr() as *mut u8) } != 1 { return Err("hybrid group unavailable".into()); }
+    }
+    unsafe { set_verify(ctx, 1, inventory_callback); }
+    if let Some(rs) = roots { unsafe { crate::tls_der_store_mac::add_der_roots(&mut owner, rs) }?; }
+    owner.create_ssl()?;
+    let ssl = owner.ssl();
+    if unsafe { set_fd(ssl, stream.as_raw_fd()) } != 1 { return Err("SSL_set_fd failed".into()); }
+    unsafe { crate::tls_identity_mac::configure(h, ssl, host) }?;
+    unsafe { crate::tls_deadline_mac::handshake(h, ssl, stream.as_raw_fd(), start, timeout_ms) }?;
+    let verify_error = unsafe { get_result(ssl) };
+    let mut evidence = unsafe { crate::tls_cert_evidence_mac::peer_certificate_evidence(h, ssl) }?;
+    let (protocol, cipher, group) = unsafe { crate::tls_negotiated_mac::negotiated(h, ssl) }?;
+    evidence.insert("protocol".into(), protocol);
+    evidence.insert("cipher_suite".into(), cipher);
+    evidence.insert("key_exchange".into(), group);
+    let trust = if roots.is_none() { "unknown" } else if verify_error == 0 { "trusted" } else { "untrusted" };
+    evidence.insert("certificate_trust".into(), trust.into());
+    Ok((evidence, verify_error))
+}

@@ -1,0 +1,25 @@
+// Diagnostic only: client-side peer-sent chain count, not verified-chain length.
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+
+// h and ssl must be live pointers from the same OpenSSL 4 library.
+pub unsafe fn peer_chain_len(h: *mut u8, ssl: *mut u8) -> Result<i32, String> {
+    if h.is_null() || ssl.is_null() { return Err("null OpenSSL input".into()); }
+    let crypto = unsafe { dlopen(b"/opt/homebrew/opt/openssl/lib/libcrypto.4.dylib\0".as_ptr(), 1) };
+    if crypto.is_null() { return Err("libcrypto unavailable".into()); }
+    let a = unsafe { dlsym(h, b"SSL_get_peer_cert_chain\0".as_ptr()) };
+    let b = unsafe { dlsym(crypto, b"OPENSSL_sk_num\0".as_ptr()) };
+    if a.is_null() || b.is_null() {
+        unsafe { dlclose(crypto); }
+        return Err("OpenSSL chain symbol unavailable".into());
+    }
+    let get: unsafe extern "C" fn(*mut u8) -> *mut u8 = unsafe { std::mem::transmute(a) };
+    let num: unsafe extern "C" fn(*const u8) -> i32 = unsafe { std::mem::transmute(b) };
+    let chain = unsafe { get(ssl) };
+    let n = if chain.is_null() { 0 } else { unsafe { num(chain) } };
+    unsafe { dlclose(crypto); }
+    if n < 1 || n > 128 { Err("invalid peer chain length".into()) } else { Ok(n) }
+}

@@ -1,0 +1,23 @@
+// macOS-only entropy and realtime clock calls. Not wired into the CLI.
+use crate::cbom_metadata;
+#[derive(Drop)]
+#[repr(C)]
+struct Timespec { seconds: i64, nanos: i64 }
+unsafe extern "C" {
+    fn getentropy(buffer: *mut u8, length: usize) -> i32;
+    fn clock_gettime(clock_id: i32, value: *mut Timespec) -> i32;
+    fn __error() -> *mut i32;
+}
+pub fn serial() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    let rc = unsafe { getentropy(bytes.as_mut_ptr(), bytes.len()) };
+    if rc != 0 { return Err(format!("generate CBOM serial number: errno {}", unsafe { *__error() })); }
+    cbom_metadata::serial_from_bytes(&bytes)
+}
+pub fn timestamp() -> Result<String, String> {
+    let mut value = Timespec { seconds: 0, nanos: 0 };
+    let rc = unsafe { clock_gettime(0, &mut value) }; // CLOCK_REALTIME on macOS
+    if rc != 0 { return Err(format!("generate CBOM timestamp: errno {}", unsafe { *__error() })); }
+    if value.nanos < 0 || value.nanos >= 1000000000 { return Err("invalid clock nanoseconds".into()); }
+    cbom_metadata::timestamp_from_unix(value.seconds, value.nanos as u32)
+}

@@ -1,0 +1,25 @@
+mod tls_base64;
+mod tls_pem;
+mod tls_pem_io;
+use std::io::{self, Read};
+#[derive(Drop)]
+struct Chunks { data: Vec<u8>, pos: usize, fail: bool }
+impl Read for Chunks {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if out.len() == 0 { return Ok(0); }
+        if self.pos == self.data.len() {
+            if self.fail { return Err(io::Error::new(io::ErrorKind::Other, "injected")); }
+            return Ok(0);
+        }
+        out[0] = self.data[self.pos]; self.pos += 1; Ok(1)
+    }
+}
+fn main() -> u8 {
+    let data = b"-----BEGIN CERTIFICATE-----\nTQ==\n-----END CERTIFICATE-----\n".to_vec();
+    let good = Chunks { data: data.clone(), pos: 0, fail: false };
+    let (certs, errors) = match tls_pem_io::read_bounded(good) { Ok(v) => v, Err(_) => return 1 };
+    if errors != 0 || certs.len() != 1 || certs[0].as_slice() != b"M" { return 2; }
+    let fail = Chunks { data, pos: 0, fail: true };
+    if tls_pem_io::read_bounded(fail).is_ok() { return 3; }
+    0
+}

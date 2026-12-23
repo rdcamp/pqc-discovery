@@ -1,0 +1,37 @@
+// CIDR expansion for supplied target specs. No network I/O.
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use crate::endpoint::Endpoint;
+pub fn expand(spec: &str, limit: usize) -> Result<Vec<Endpoint>, String> {
+    let (host, port) = match spec.rsplit_once(':') { Some(parts) => parts, None => return Err("expected HOST:PORT".into()) };
+    let bracketed = host.starts_with('[') && host.ends_with(']');
+    let network = if bracketed { &host[1..host.len()-1] } else { host };
+    let (address, prefix) = match network.split_once('/') { Some(parts) => parts, None => return Err("invalid CIDR network".into()) };
+    let ip: IpAddr = match address.parse() { Ok(ip) => ip, Err(_) => return Err("invalid CIDR network".into()) };
+    let prefix: u32 = match prefix.parse() { Ok(p) => p, Err(_) => return Err("invalid CIDR network".into()) };
+    let port: u16 = match port.parse() { Ok(p) if p != 0 => p, _ => return Err("port must be a number from 1 to 65535".into()) };
+    let mut out = Vec::new();
+    match ip {
+        IpAddr::V4(ip) => {
+            if bracketed || prefix > 32 { return Err("invalid IPv4 CIDR".into()); }
+            let count = 1u64 << (32 - prefix);
+            let (start, end) = if prefix <= 30 { (1u64, count - 1) } else { (0, count) };
+            if end - start > limit as u64 { return Err(format!("CIDR expands beyond the {} target limit", limit)); }
+            let mask = if prefix == 0 { 0 } else { u32::MAX << (32 - prefix) };
+            let base = u32::from(ip) & mask;
+            for offset in start..end {
+                out.push(Endpoint { host: Ipv4Addr::from(base + offset as u32).to_string(), port });
+            }
+        }
+        IpAddr::V6(ip) => {
+            if !bracketed || prefix > 128 { return Err("invalid IPv6 CIDR".into()); }
+            let count = match 1u128.checked_shl(128 - prefix) { Some(n) => n, None => return Err(format!("CIDR expands beyond the {} target limit", limit)) };
+            if count > limit as u128 { return Err(format!("CIDR expands beyond the {} target limit", limit)); }
+            let mask = if prefix == 0 { 0 } else { u128::MAX << (128 - prefix) };
+            let base = u128::from(ip) & mask;
+            for offset in 0..count {
+                out.push(Endpoint { host: Ipv6Addr::from(base + offset).to_string(), port });
+            }
+        }
+    }
+    Ok(out)
+}

@@ -1,0 +1,161 @@
+use std::collections::BTreeMap;
+
+#[derive(Drop)]
+pub enum Status { Observed, Unknown }
+#[derive(Drop)]
+pub enum Priority { High, Review, Informational, Unknown }
+
+#[derive(Drop)]
+pub struct Finding {
+        pub target: String,
+        pub probe: String,
+        pub status: Status,
+        pub priority: Priority,
+        pub evidence: BTreeMap<String, String>,
+        pub recommendation: String,
+}
+
+#[derive(Drop)]
+pub struct Report {
+        schema_version: u8,
+        pub limitations: Vec<String>,
+        pub findings: Vec<Finding>,
+}
+
+impl Finding {
+        pub fn unknown(target: String, probe: &str, error: String) -> Self { let mut evidence = BTreeMap::new(); evidence.insert("error".into(), error); Self { target, probe: probe.into(), status: Status::Unknown, priority: Priority::Unknown, evidence, recommendation: "Investigate the probe error; PQC support is unknown.".into() } }
+        fn fails_high_gate(&self) -> bool {
+                if let Status::Unknown = self.status { return true; }
+                if let Priority::High = self.priority { return true; }
+                if let Some(value) = self.evidence.get("certificate_trust") { if value.as_str() == "unknown" { return true; } }
+                if let Some(value) = self.evidence.get("leaf_certificate_authentication_quantum_risk") { if value.as_str() == "unknown" { return true; } }
+                false
+        }
+}
+
+impl Report {
+        pub fn new(findings: Vec<Finding>) -> Self { Self { schema_version: 1, limitations: vec![
+            "Only explicitly requested targets and local tools are assessed.".into(),
+            "TLS certificate revocation is not checked; untrusted or unknown identities may be impersonators.".into(),
+            "PQC key exchange does not imply PQC authentication or signatures.".into(),
+            "Certificate quantum-risk findings cover only the presented leaf and its issuer's signature, not the full site or certificate chain.".into(),
+            "Failed probes do not establish that an algorithm is unsupported.".into(),
+            "Priorities are preliminary and do not account for data sensitivity or retention.".into(),
+            ], findings } }
+            pub fn render_text(&self) -> String {
+                let mut out = String::from("PQC discovery report\n");
+                for finding in &self.findings {
+                    let status = match finding.status { Status::Observed => "observed", Status::Unknown => "unknown" };
+                    let priority = match finding.priority { Priority::High => "high", Priority::Review => "review", Priority::Informational => "informational", Priority::Unknown => "unknown" };
+                    out.push_str(&format!("\n{} [{}: {}, priority: {}]\n", finding.target, finding.probe, status, priority));
+                    for (name, value) in &finding.evidence {
+                        let safe_value: String = value.chars().flat_map(char::escape_default).collect();
+                        out.push_str(&format!("  {}: {}\n", name, safe_value));
+                    }
+                    out.push_str(&format!("  Recommendation: {}\n", finding.recommendation));
+                }
+                out.push_str("\nLimitations:\n");
+                for limitation in &self.limitations { out.push_str(&format!("  - {}\n", limitation)); }
+                out
+                }
+                pub fn fails_high_gate(&self) -> bool {
+                self.findings.iter().any(|finding| finding.fails_high_gate())
+        }
+}
+
+// Temporary local checks while the reporting model is being ported.
+fn test_finding(status: Status, priority: Priority) -> Finding {
+        Finding { target: String::new(), probe: String::new(), status, priority, evidence: BTreeMap::new(), recommendation: String::new() }
+}
+
+
+fn main() -> u8 { self_test() }
+pub fn self_test() -> u8 {
+        let mut f = test_finding(Status::Observed, Priority::Review);
+        if f.fails_high_gate() { return 1; }
+        f.status = Status::Unknown;
+        if !f.fails_high_gate() { return 2; }
+        f.status = Status::Observed;
+        f.priority = Priority::High;
+        if !f.fails_high_gate() { return 3; }
+        f.priority = Priority::Review;
+        f.evidence.insert("certificate_trust".into(), "unknown".into());
+        if !f.fails_high_gate() { return 4; }
+        f.evidence.insert("certificate_trust".into(), "trusted".into());
+        f.evidence.insert("leaf_certificate_authentication_quantum_risk".into(), "unknown".into());
+        if !f.fails_high_gate() { return 5; }
+        f.evidence.insert("leaf_certificate_authentication_quantum_risk".into(), "low".into());
+        f.evidence.insert("unrelated".into(), "unknown".into());
+        if f.fails_high_gate() { return 6; }
+        let report = Report::new(vec![f]);
+        if report.fails_high_gate() { return 7; }
+        if report.schema_version != 1 || report.limitations.len() != 6 { return 8; }
+        let unknown = Finding::unknown("example".into(), "tls", "failed".into());
+        if unknown.target.as_str() != "example" || unknown.probe.as_str() != "tls" || !unknown.fails_high_gate() { return 9; }
+        if let Some(value) = unknown.evidence.get("error") { if value.as_str() != "failed" { return 10; } } else { return 11; }
+        let unknown_report = Report::new(vec![unknown]);
+        if !unknown_report.fails_high_gate() { return 12; }
+        if !unknown_report.render_text().contains("\nexample [tls: unknown, priority: unknown]\n  error: failed\n  Recommendation: Investigate the probe error; PQC support is unknown.\n") { return 13; }
+        let escaped_report = Report::new(vec![Finding::unknown("x".into(), "tls", "a\nb".into())]);
+        if !escaped_report.render_text().contains("  error: a\\nb\n") { return 14; }
+    if test_json() != 0 { return 15; }
+        0
+}
+pub fn json_quote(value: &str) -> String {
+    let mut out = String::from("\"");
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            _ => if (c as u32) < 32 { out.push_str(&format!("\\u{:04x}", c as u32)); } else { out.push(c); },
+        }
+    }
+    out.push('"');
+    out
+}
+impl Report {
+    pub fn render_json(&self) -> String {
+        let mut out = format!("{{\n  \"schema_version\": {},\n  \"limitations\": [", self.schema_version);
+        for (i, limitation) in self.limitations.iter().enumerate() {
+            if i > 0 { out.push(','); }
+            out.push_str(&format!("\n    {}", json_quote(limitation)));
+        }
+        if !self.limitations.is_empty() { out.push_str("\n  "); }
+        out.push_str("],\n  \"findings\": [");
+        for (i, finding) in self.findings.iter().enumerate() {
+            if i > 0 { out.push(','); }
+            let status = match finding.status { Status::Observed => "observed", Status::Unknown => "unknown" };
+            let priority = match finding.priority { Priority::High => "high", Priority::Review => "review", Priority::Informational => "informational", Priority::Unknown => "unknown" };
+            out.push_str(&format!("\n    {{\n      \"target\": {},\n      \"probe\": {},\n      \"status\": \"{}\",\n      \"priority\": \"{}\",\n      \"evidence\": {{", json_quote(&finding.target), json_quote(&finding.probe), status, priority));
+            let mut first = true;
+            for (name, value) in &finding.evidence {
+                if !first { out.push(','); }
+                first = false;
+                out.push_str(&format!("\n        {}: {}", json_quote(name), json_quote(value)));
+            }
+            if !finding.evidence.is_empty() { out.push_str("\n      "); }
+            out.push_str(&format!("}},\n      \"recommendation\": {}\n    }}", json_quote(&finding.recommendation)));
+        }
+        if !self.findings.is_empty() { out.push_str("\n  "); }
+        out.push_str("]\n}");
+        out
+    }
+}
+fn test_json() -> u8 {
+    let empty = Report { schema_version: 1, limitations: vec![], findings: vec![] };
+    if empty.render_json() != "{\n  \"schema_version\": 1,\n  \"limitations\": [],\n  \"findings\": []\n}" { return 1; }
+    let mut evidence = BTreeMap::new();
+    evidence.insert("z".into(), "line\n".into());
+    evidence.insert("a".into(), "é".into());
+    let f = Finding { target: "x\"".into(), probe: "tls".into(), status: Status::Observed, priority: Priority::Review, evidence, recommendation: "r".into() };
+    let report = Report { schema_version: 1, limitations: vec!["one".into(), "two".into()], findings: vec![f] };
+    let actual = report.render_json();
+    let expected = "{\n  \"schema_version\": 1,\n  \"limitations\": [\n    \"one\",\n    \"two\"\n  ],\n  \"findings\": [\n    {\n      \"target\": \"x\\\"\",\n      \"probe\": \"tls\",\n      \"status\": \"observed\",\n      \"priority\": \"review\",\n      \"evidence\": {\n        \"a\": \"é\",\n        \"z\": \"line\\n\"\n      },\n      \"recommendation\": \"r\"\n    }\n  ]\n}";
+    if actual != expected { println!("{}", actual); return 2; }
+    0
+}

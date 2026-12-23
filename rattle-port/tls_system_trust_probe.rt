@@ -1,0 +1,107 @@
+// Read-only diagnostic: system-domain settings only, not a trust store.
+use std::io::Write;
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+}
+struct Lib { h: *mut u8 }
+impl Drop for Lib { fn drop(&mut self) { if self.h.is_null() == false { unsafe { dlclose(self.h); } } } }
+struct Cf { p: *mut u8, release: unsafe extern "C" fn(*mut u8) }
+impl Drop for Cf { fn drop(&mut self) { if self.p.is_null() == false { unsafe { (self.release)(self.p); } } } }
+fn symbol(h: *mut u8, name: &[u8]) -> Result<*mut u8, String> {
+    let p = unsafe { dlsym(h, name.as_ptr()) };
+    if p.is_null() { Err("missing system symbol".into()) } else { Ok(p) }
+}
+fn run() -> Result<(), String> {
+    let sec = Lib { h: unsafe { dlopen(b"/System/Library/Frameworks/Security.framework/Security\0".as_ptr(), 1) } };
+    let cf = Lib { h: unsafe { dlopen(b"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation\0".as_ptr(), 1) } };
+    if sec.h.is_null() || cf.h.is_null() { return Err("framework unavailable".into()); }
+    let release: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(symbol(cf.h, b"CFRelease\0")?) };
+    let copy: unsafe extern "C" fn(u32, *mut *mut u8) -> i32 = unsafe { std::mem::transmute(symbol(sec.h, b"SecTrustSettingsCopyCertificates\0")?) };
+    let count: unsafe extern "C" fn(*mut u8) -> i64 = unsafe { std::mem::transmute(symbol(cf.h, b"CFArrayGetCount\0")?) };
+    let get: unsafe extern "C" fn(*mut u8, i64) -> *mut u8 = unsafe { std::mem::transmute(symbol(cf.h, b"CFArrayGetValueAtIndex\0")?) };
+    let data: unsafe extern "C" fn(*mut u8) -> *mut u8 = unsafe { std::mem::transmute(symbol(sec.h, b"SecCertificateCopyData\0")?) };
+    let len: unsafe extern "C" fn(*mut u8) -> i64 = unsafe { std::mem::transmute(symbol(cf.h, b"CFDataGetLength\0")?) };
+    let bytes: unsafe extern "C" fn(*mut u8) -> *const u8 = unsafe { std::mem::transmute(symbol(cf.h, b"CFDataGetBytePtr\0")?) };
+    let copy_settings: unsafe extern "C" fn(*mut u8, u32, *mut *mut u8) -> i32 = unsafe { std::mem::transmute(symbol(sec.h, b"SecTrustSettingsCopyTrustSettings\0")?) };
+    let type_id: unsafe extern "C" fn(*mut u8) -> u64 = unsafe { std::mem::transmute(symbol(cf.h, b"CFGetTypeID\0")?) };
+    let array_type: unsafe extern "C" fn() -> u64 = unsafe { std::mem::transmute(symbol(cf.h, b"CFArrayGetTypeID\0")?) };
+    let dict_type: unsafe extern "C" fn() -> u64 = unsafe { std::mem::transmute(symbol(cf.h, b"CFDictionaryGetTypeID\0")?) };
+    let string_type: unsafe extern "C" fn() -> u64 = unsafe { std::mem::transmute(symbol(cf.h, b"CFStringGetTypeID\0")?) };
+    let number_type: unsafe extern "C" fn() -> u64 = unsafe { std::mem::transmute(symbol(cf.h, b"CFNumberGetTypeID\0")?) };
+    let lookup: unsafe extern "C" fn(*mut u8, *mut u8) -> *mut u8 = unsafe { std::mem::transmute(symbol(cf.h, b"CFDictionaryGetValue\0")?) };
+    let make_string: unsafe extern "C" fn(*mut u8, *const u8, u32) -> *mut u8 = unsafe { std::mem::transmute(symbol(cf.h, b"CFStringCreateWithCString\0")?) };
+    let equal: unsafe extern "C" fn(*mut u8, *mut u8) -> u8 = unsafe { std::mem::transmute(symbol(cf.h, b"CFEqual\0")?) };
+    let number_value: unsafe extern "C" fn(*mut u8, i32, *mut i64) -> u8 = unsafe { std::mem::transmute(symbol(cf.h, b"CFNumberGetValue\0")?) };
+    let policy_key = Cf { p: unsafe { make_string(std::ptr::null_mut(), b"kSecTrustSettingsPolicyName\0".as_ptr(), 0x08000100) }, release };
+    let result_key = Cf { p: unsafe { make_string(std::ptr::null_mut(), b"kSecTrustSettingsResult\0".as_ptr(), 0x08000100) }, release };
+    let ssl_name = Cf { p: unsafe { make_string(std::ptr::null_mut(), b"sslServer\0".as_ptr(), 0x08000100) }, release };
+    if policy_key.p.is_null() || result_key.p.is_null() || ssl_name.p.is_null() { return Err("CFString creation failed".into()); }
+    let mut raw = std::ptr::null_mut();
+    let status = unsafe { copy(2, &mut raw) };
+    let array = Cf { p: raw, release };
+    if status == 0 && array.p.is_null() == false {} else { return Err("system enumeration failed".into()); }
+    let n = unsafe { count(array.p) };
+    if n < 0 || n > 10000 { return Err("invalid array count".into()); }
+    let mut entries = Vec::new();
+    let mut total = 0i64;
+    let digits = b"0123456789abcdef";
+    for i in 0..n {
+        let cert = unsafe { get(array.p, i) };
+        if cert.is_null() { return Err("null certificate".into()); }
+        let mut sraw = std::ptr::null_mut();
+        let setting_status = unsafe { copy_settings(cert, 2, &mut sraw) };
+        let settings = Cf { p: sraw, release };
+        let mut selection = String::new();
+        if setting_status != 0 {
+            selection.push('e');
+            selection.push_str(&setting_status.to_string());
+        } else {
+            if settings.p.is_null() || unsafe { type_id(settings.p) } != unsafe { array_type() } { return Err("invalid settings array".into()); }
+            let m = unsafe { count(settings.p) };
+            if m < 0 || m > 10000 { return Err("invalid settings count".into()); }
+            let mut chosen = 0i64;
+            for j in 0..m {
+                let dict = unsafe { get(settings.p, j) };
+                if dict.is_null() || unsafe { type_id(dict) } != unsafe { dict_type() } { return Err("invalid settings dictionary".into()); }
+                let policy = unsafe { lookup(dict, policy_key.p) };
+                if policy.is_null() == false {
+                    if unsafe { type_id(policy) } != unsafe { string_type() } { return Err("invalid policy name type".into()); }
+                    if unsafe { equal(policy, ssl_name.p) } == 0 { continue; }
+                }
+                let number = unsafe { lookup(dict, result_key.p) };
+                let mut value = 1i64;
+                if number.is_null() == false {
+                    if unsafe { type_id(number) } != unsafe { number_type() } || unsafe { number_value(number, 4, &mut value) } == 0 { return Err("invalid result number".into()); }
+                }
+                if value == 1 || value == 2 || value == 3 { chosen = value; break; }
+            }
+            selection.push('v');
+            selection.push_str(&chosen.to_string());
+        }
+        let der = Cf { p: unsafe { data(cert) }, release };
+        if der.p.is_null() { return Err("certificate data unavailable".into()); }
+        let size = unsafe { len(der.p) };
+        if size <= 0 || size > 1048576 { return Err("invalid DER size".into()); }
+        let ptr = unsafe { bytes(der.p) };
+        if ptr.is_null() { return Err("null DER bytes".into()); }
+        total += size;
+        if total > 16777216 { return Err("DER total too large".into()); }
+        let mut hex = String::new();
+        for j in 0..size {
+            let b = unsafe { *ptr.add(j as usize) };
+            hex.push(digits[(b >> 4) as usize] as char);
+            hex.push(digits[(b & 15) as usize] as char);
+        }
+        hex.push('\t');
+        hex.push_str(&selection);
+        entries.push(hex);
+    }
+    entries.sort();
+    let mut out = String::new();
+    for h in entries { out.push_str(&h); out.push('\n'); }
+    std::io::stdout().write_all(out.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(())
+}
+fn main() { if let Err(e) = run() { let _ = std::io::stderr().write_all(e.as_bytes()); std::process::exit(1); } }

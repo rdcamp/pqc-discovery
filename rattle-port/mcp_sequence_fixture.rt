@@ -1,0 +1,92 @@
+// Offline control-message composition fixture. Not a server; never runs tools.
+mod json_parse;
+mod mcp_envelope;
+mod mcp_framing;
+mod mcp_initialize;
+mod mcp_ping;
+mod mcp_tools_list;
+mod mcp_call_validate;
+mod endpoint;
+mod report;
+use json_parse::Json;
+use mcp_envelope::Envelope;
+use std::io::{BufReader, Write};
+fn error(e: &Envelope, code: i64) -> Option<String> {
+    let id = match &e.id {
+        None => return None,
+        Some(Json::Text(s)) => report::json_quote(s),
+        Some(Json::Number(n)) => n.to_string(),
+        _ => return None,
+    };
+    Some(format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":{},\"message\":\"fixture error\"}}}}", id, code))
+}
+fn tool_argument_error(e: &Envelope) -> Option<String> {
+    let id = match &e.id {
+        None => return None,
+        Some(Json::Text(s)) => report::json_quote(s),
+        Some(Json::Number(n)) => n.to_string(),
+        _ => return None,
+    };
+    Some(format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"fixture invalid arguments\"}}],\"isError\":true}}}}", id))
+}
+
+fn target_error(e: &Envelope, name: &str, reason: &str) -> Option<String> {
+    let id = match &e.id {
+        None => return None,
+        Some(Json::Text(s)) => report::json_quote(s),
+        Some(Json::Number(n)) => n.to_string(),
+        _ => return None,
+    };
+    let label = if name == "scan_ssh" { "SSH" } else { "TLS" };
+    let message = report::json_quote(&format!("invalid {} target: {}", label, reason));
+    Some("{\"jsonrpc\":\"2.0\",\"id\":".to_string() + &id + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":" + &message + "}],\"isError\":true}}")
+}
+
+fn dispatch(e: &Envelope, initialized: &mut bool) -> Option<String> {
+    if e.method == "initialize" {
+        return match mcp_initialize::handle_initialize(e) {
+            Ok(response) => { if response.is_some() { *initialized = true; } response },
+            Err(_) => error(e, -32602),
+        };
+    }
+    if e.method == "ping" {
+        return match mcp_ping::handle_ping(e) { Ok(response) => response, Err(_) => error(e, -32602) };
+    }
+    if e.method == "notifications/initialized" { return None; }
+    if e.method == "tools/list" {
+        if *initialized == false { return error(e, -32602); }
+        return match mcp_tools_list::handle_list(e) { Ok(response) => response, Err(_) => error(e, -32602) };
+    }
+    if e.method == "tools/call" {
+        if *initialized == false { return error(e, -32602); }
+        return match mcp_call_validate::validate(e) {
+            Err(code) => if code == 3 { tool_argument_error(e) } else { error(e, -32602) },
+            Ok((name, target)) => match endpoint::parse_endpoint(&target) {
+                Err(reason) => target_error(e, &name, &reason),
+                Ok(_) => error(e, -32601),
+            },
+        };
+    }
+    error(e, -32601)
+}
+fn main() -> u8 {
+    let mut reader = BufReader::new(std::io::stdin());
+    let mut initialized = false;
+    loop {
+        let frame = match mcp_framing::read_frame(&mut reader) { Ok(Some(s)) => s, Ok(None) => return 0, Err(_) => return 1 };
+        let envelope = match mcp_envelope::parse_envelope(&frame) {
+            Ok(e) => e,
+            Err(_) => {
+                if json_parse::parse_json(&frame).is_ok() {
+                    println!("{}", "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid request\"}}");
+                    if std::io::stdout().flush().is_err() { return 3; }
+                }
+                continue;
+            }
+        };
+        if let Some(response) = dispatch(&envelope, &mut initialized) {
+            println!("{}", response);
+            if std::io::stdout().flush().is_err() { return 3; }
+        }
+    }
+}

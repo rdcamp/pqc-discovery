@@ -1,0 +1,27 @@
+mod endpoint;
+mod cidr;
+mod target_set;
+mod nmap_model;
+use nmap_model::{Address, Host, Port, Service};
+fn port(proto: &str, n: u16, state: &str, name: &str, tunnel: &str) -> Port {
+    Port { protocol: proto.into(), port: n, state: state.into(), service: Some(Service { name: name.into(), tunnel: tunnel.into() }) }
+}
+fn address(ip: &str, kind: &str) -> Address { Address { address: ip.into(), kind: kind.into() } }
+fn main() -> u8 {
+    let hosts = vec![
+        Host { state: "down".into(), addresses: vec![address("bad", "ipv4")], ports: vec![] },
+        Host { state: "up".into(), addresses: vec![address("192.0.2.10", "ipv4"), address("2001:db8::1", "ipv6"), address("aa:bb", "mac")], ports: vec![port("tcp", 443, "open", "https", ""), port("tcp", 22, "open", "ssh", ""), port("tcp", 8443, "open", "http", "ssl"), port("tcp", 443, "closed", "https", ""), port("udp", 22, "open", "ssh", ""), port("tcp", 80, "open", "http", ""), port("tcp", 443, "open", "https", "")] },
+    ];
+    let mut targets = target_set::TargetSet::new(10);
+    if nmap_model::add_hosts(&mut targets, &hosts, "fixture").is_err() { return 1; }
+    if targets.tls.len() != 4 || targets.ssh.len() != 2 { return 2; }
+    if targets.tls[0].host != "192.0.2.10" || targets.tls[1].host != "2001:db8::1" || targets.tls[2].port != 8443 || targets.ssh[0].port != 22 { return 3; }
+    let bad = vec![Host { state: "up".into(), addresses: vec![address("192.0.2.1", "ipv6")], ports: vec![] }];
+    if nmap_model::add_hosts(&mut target_set::TargetSet::new(10), &bad, "fixture").is_ok() { return 4; }
+    let no_address = vec![Host { state: "up".into(), addresses: vec![], ports: vec![port("tcp", 443, "open", "https", "")] }];
+    if nmap_model::add_hosts(&mut target_set::TargetSet::new(10), &no_address, "fixture").is_ok() { return 5; }
+    if nmap_model::add_hosts(&mut target_set::TargetSet::new(3), &hosts, "fixture").is_ok() { return 6; }
+    for e in &targets.tls { println!("tls {} {}", e.host, e.port); }
+    for e in &targets.ssh { println!("ssh {} {}", e.host, e.port); }
+    0
+}

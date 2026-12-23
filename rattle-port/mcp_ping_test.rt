@@ -1,0 +1,18 @@
+mod json_parse;
+mod mcp_envelope;
+mod mcp_ping;
+mod report;
+use mcp_envelope::parse_envelope;
+use mcp_ping::handle_ping;
+fn main() -> u8 {
+    let r = parse_envelope("{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":2}").unwrap();
+    if handle_ping(&r).unwrap().unwrap() != "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}" { return 1; }
+    let r = parse_envelope("{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":\"a\\\"b\"}").unwrap();
+    if handle_ping(&r).unwrap().unwrap() != "{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"result\":{}}" { return 2; }
+    let n = parse_envelope("{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}").unwrap();
+    if handle_ping(&n).unwrap().is_some() { return 3; }
+    let other = parse_envelope("{\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"id\":1}").unwrap();
+    if handle_ping(&other).is_ok() { return 4; }
+    println!("ping helper tests passed");
+    0
+}

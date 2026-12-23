@@ -1,0 +1,45 @@
+mod inventory; mod process_mac; mod inventory_collect_mac; mod ssh_local_flow;
+mod endpoint;
+mod report;
+mod ssh_addr_io;
+mod ssh_deadline_io;
+mod ssh_exchange_io;
+mod ssh_packet;
+mod ssh_kex;
+mod ssh_finding;
+mod ssh_scan_numeric; mod ssh_scan_mac; mod cidr; mod target_set; mod cli_args_test; mod input; mod target_collect; mod cbom; mod cbom_metadata; mod cbom_metadata_mac; mod cbom_generate_mac; mod resolver; mod ssh_resolved_io; mod ssh_scan_resolved; mod ssh_scan_resolved_mac; mod ssh_resolved_flow;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
+fn main() -> u8 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || -> u8 {
+        let start = Instant::now();
+        let (mut stream, _) = loop {
+            match listener.accept() {
+                Ok(pair) => break pair,
+                Err(_) => { if start.elapsed().as_millis() > 2000 { return 1; } std::thread::sleep(Duration::from_millis(10)); }
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let packet = ssh_packet::client(&[42u8; 16], &[99u8; 11]).unwrap();
+        if stream.write_all(b"SSH-2.0-fixture\r\n").is_err() || stream.write_all(&packet).is_err() { return 2; }
+        let mut id = vec![0u8; b"SSH-2.0-pqc-discovery_0.1\r\n".len()];
+        if stream.read_exact(&mut id).is_err() || id != b"SSH-2.0-pqc-discovery_0.1\r\n" { return 3; }
+        let mut recv = vec![0u8; packet.len()];
+        if stream.read_exact(&mut recv).is_err() { return 4; } if ssh_packet::decode(&recv).is_err() { return 4; }
+        0
+    });
+    let args: Vec<String> = vec!["pqc".into(), "--ssh".into(), format!("localhost:{}", addr.port()), "--local".into(), "--format".into(), "json".into(), "--fail-on".into(), "high".into()];
+    let cli = cli_args_test::parse_args(&args).unwrap();
+    let targets = target_collect::collect(&cli).unwrap();
+    let stub = "rattle-port/fixtures/inventory_stub.sh";
+    let (json, status) = ssh_local_flow::run_with_programs(&cli, &targets, "fixture-os", "fixture-arch", stub, stub, stub).unwrap();
+    if server.join() != 0 || status != 0 { return 1; }
+    if !json.contains("SSH-2.0-fixture") || !json.contains("fixture-os") || !json.contains("fixture openssl") { return 2; }
+    println!("{}", json);
+    0
+}

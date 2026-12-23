@@ -1,0 +1,43 @@
+mod ssh_kex;
+mod ssh_packet;
+mod ssh_exchange_io;
+use std::io::{self, Read};
+#[derive(Drop)]
+struct Chunks { data: Vec<u8>, pos: usize }
+impl Read for Chunks {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if out.len() == 0 || self.pos == self.data.len() { return Ok(0); }
+        out[0] = self.data[self.pos];
+        self.pos += 1;
+        Ok(1)
+    }
+}
+fn bad(data: Vec<u8>) -> bool {
+    let mut input = Chunks { data, pos: 0 };
+    let mut output = Vec::new();
+    ssh_exchange_io::exchange(&mut input, &mut output, &[42u8; 16], &[99u8; 11]).is_err()
+}
+fn main() -> u8 {
+    let packet = ssh_packet::client(&[42u8; 16], &[99u8; 11]).unwrap();
+    let mut data = b"notice\r\nSSH-1.99-test\r\n".to_vec();
+    data.extend_from_slice(&packet);
+    let mut input = Chunks { data, pos: 0 };
+    let mut output = Vec::new();
+    let (banner, kex, keys) = match ssh_exchange_io::exchange(&mut input, &mut output, &[42u8; 16], &[99u8; 11]) { Ok(v) => v, Err(_) => return 1 };
+    if banner != "SSH-1.99-test" || kex.len() != 3 || keys.len() != 4 || keys[0] != "ssh-ed25519" { return 2; }
+    let mut expected = b"SSH-2.0-pqc-discovery_0.1\r\n".to_vec();
+    expected.extend_from_slice(&packet);
+    if output != expected { return 3; }
+    if !bad(b"SSH-1.5-old\r\n".to_vec()) { return 4; }
+    if !bad(b"SSH-2.0-test\r\n\0\0\0\x05".to_vec()) { return 5; }
+    if !bad(b"SSH-2.0-test\r\n\0\0\xff\xff".to_vec()) { return 6; }
+    if !bad(b"SSH-2.0-test\r\n\0\0\0\x06".to_vec()) { return 7; }
+    if !bad(b"bad\x01line\n".to_vec()) { return 8; }
+    let mut long = vec![b'a'; 256]; long.push(b'\n');
+    if !bad(long) { return 9; }
+    let mut notices = Vec::new();
+    for _ in 0..50 { notices.extend_from_slice(b"hello\n"); }
+    notices.extend_from_slice(b"SSH-2.0-late\n");
+    if !bad(notices) { return 10; }
+    0
+}

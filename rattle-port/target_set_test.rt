@@ -1,0 +1,15 @@
+mod endpoint;
+mod cidr;
+mod target_set;
+fn main() -> u8 {
+    let result = target_set::self_test();
+    if result != 0 { return result; }
+    let mut targets = target_set::TargetSet::new(8);
+    if targets.add_text("# authorized targets\ntls 192.0.2.0/30:443\ntls 192.0.2.1:443\nssh 192.0.2.1:22\ntls [2001:db8::/127]:443\n", "fixture").is_err() { return 20; }
+    if targets.tls.len() != 4 || targets.ssh.len() != 1 { return 21; }
+    if targets.tls[0].host != "192.0.2.1" || targets.tls[1].host != "192.0.2.2" || targets.tls[2].host != "2001:db8::" || targets.tls[3].host != "2001:db8::1" { return 22; }
+    let mut limited = target_set::TargetSet::new(2);
+    if limited.add("tls", "example.com:443").is_err() { return 23; }
+    if let Err(e) = limited.add("ssh", "192.0.2.0/30:22") { if !e.contains("target limit") { return 24; } } else { return 25; }
+    0
+}

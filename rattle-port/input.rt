@@ -1,0 +1,14 @@
+// Bounded UTF-8 input. No parsing or discovery.
+use std::io::Read;
+const MAX_INPUT_BYTES: u64 = 16 * 1024 * 1024;
+pub fn read_bounded<R: Read + Drop>(reader: R, source: &str) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    if let Err(e) = reader.take(MAX_INPUT_BYTES + 1).read_to_end(&mut bytes) { return Err(format!("read input {}: {}", source, e)); }
+    if bytes.len() as u64 > MAX_INPUT_BYTES { return Err(format!("input {} exceeds the 16 MiB limit", source)); }
+    match String::from_utf8(bytes) { Ok(text) => Ok(text), Err(_) => Err(format!("input {} is not UTF-8", source)) }
+}
+pub fn read_file(path: &str) -> Result<String, String> {
+    let file = match std::fs::File::open(path) { Ok(file) => file, Err(e) => return Err(format!("open input {}: {}", path, e)) };
+    read_bounded(file, path)
+}
+pub fn read_stdin() -> Result<String, String> { read_bounded(std::io::stdin(), "-") }

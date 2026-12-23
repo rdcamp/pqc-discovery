@@ -1,0 +1,3 @@
+# Local parser fixture only
+tls 192.0.2.0/30:443
+ssh [2001:db8::1]:22

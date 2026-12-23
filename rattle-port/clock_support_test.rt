@@ -1,0 +1,6 @@
+fn main() -> u8 {
+    let start = std::time::Instant::now();
+    let elapsed = start.elapsed();
+    if elapsed.as_millis() > 10000 { return 1; }
+    0
+}

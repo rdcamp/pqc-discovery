@@ -1,0 +1,14 @@
+mod tls_native_roots_mac;
+use std::io::Write;
+fn main() -> u8 {
+    let (roots, errors) = match tls_native_roots_mac::load_native_roots() { Ok(value) => value, Err(e) => { eprintln!("{}", e); return 1; } };
+    let digits = b"0123456789abcdef";
+    let mut out = String::new();
+    for der in roots {
+        for b in der { out.push(digits[(b >> 4) as usize] as char); out.push(digits[(b & 15) as usize] as char); }
+        out.push(10 as char);
+    }
+    if std::io::stdout().write_all(out.as_bytes()).is_err() { return 2; }
+    eprintln!("errors={}", errors);
+    0
+}

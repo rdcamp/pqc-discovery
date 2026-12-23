@@ -1,0 +1,27 @@
+// Diagnostic composition only: this does not establish peer trust.
+use std::collections::BTreeMap;
+use crate::{tls_cert_name_mac, tls_cert_time_mac, tls_cert_oid_mac, tls_cert_chain_mac, tls_cert_classify};
+
+// h and ssl must be live pointers from the same OpenSSL 4 library.
+pub unsafe fn peer_certificate_evidence(h: *mut u8, ssl: *mut u8) -> Result<BTreeMap<String, String>, String> {
+    let (subject, issuer) = unsafe { tls_cert_name_mac::peer_names(h, ssl) }?;
+    let (not_after, not_after_rfc3339) = unsafe { tls_cert_time_mac::peer_not_after(h, ssl) }?;
+    let (public_key_oid, signature_oid) = unsafe { tls_cert_oid_mac::peer_oids(h, ssl) }?;
+    let chain_length = unsafe { tls_cert_chain_mac::peer_chain_len(h, ssl) }?;
+    let public_key_risk = tls_cert_classify::quantum_risk(&public_key_oid);
+    let signature_risk = tls_cert_classify::quantum_risk(&signature_oid);
+    let mut evidence = BTreeMap::new();
+    evidence.insert("certificate_subject".into(), subject);
+    evidence.insert("certificate_issuer".into(), issuer);
+    evidence.insert("certificate_not_after".into(), not_after);
+    evidence.insert("certificate_not_after_rfc3339".into(), not_after_rfc3339);
+    evidence.insert("certificate_public_key_quantum_risk".into(), public_key_risk.into());
+    evidence.insert("certificate_issuer_signature_quantum_risk".into(), signature_risk.into());
+    evidence.insert("leaf_certificate_authentication_quantum_risk".into(), tls_cert_classify::leaf_authentication_risk(public_key_risk, signature_risk).into());
+    evidence.insert("certificate_public_key_algorithm".into(), tls_cert_classify::algorithm_name(&public_key_oid).into());
+    evidence.insert("certificate_public_key_algorithm_oid".into(), public_key_oid);
+    evidence.insert("certificate_signature_algorithm".into(), tls_cert_classify::algorithm_name(&signature_oid).into());
+    evidence.insert("certificate_signature_algorithm_oid".into(), signature_oid);
+    evidence.insert("certificate_chain_length".into(), chain_length.to_string());
+    Ok(evidence)
+}

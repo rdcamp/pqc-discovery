@@ -1,0 +1,7 @@
+mod process_mac;
+fn main() {
+    println!("before sleep");
+    let now = std::time::Instant::now();
+    let result = process_mac::run("/bin/sleep", &["5"], 100);
+    println!("after sleep: {:?}, elapsed: {}", result, now.elapsed().as_millis());
+}

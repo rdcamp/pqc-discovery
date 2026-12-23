@@ -1,0 +1,44 @@
+// Loopback-only finding composition diagnostic. NEVER authenticate peers.
+mod report;
+mod tls_finding;
+mod tls_owner_mac;
+mod tls_der_store_mac;
+mod tls_base64;
+mod tls_pem;
+mod tls_env_paths;
+mod tls_dir_read_mac;
+mod tls_single_read_mac;
+mod tls_pinned_env_pem;
+mod tls_native_roots_mac;
+mod tls_root_select_mac;
+mod tls_trust_inputs_mac;
+mod tcp_deadline;
+mod tls_identity_mac;
+mod tls_deadline_mac;
+mod tls_cert_chain_mac;
+mod tls_cert_classify;
+mod tls_cert_evidence_mac;
+mod tls_negotiated_mac;
+mod tls_cert_name_mac;
+mod tls_cert_time_mac;
+mod tls_cert_oid_mac;
+mod tls_observe_mac;
+fn main() -> u8 {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() != 4 { return 1; }
+    let port: u16 = match args[1].parse() { Ok(p) => p, Err(_) => return 1 };
+    if port == 0 || args[3].is_empty() || args[3].as_bytes().contains(&0) { return 1; }
+    let ca_path = Some(std::path::PathBuf::from(&args[2]));
+    let roots = match tls_trust_inputs_mac::load(&ca_path, &tls_env_paths::from_env()) { Ok(v) => v, Err(e) => { eprintln!("roots: {}", e); return 2; } };
+    let addr: std::net::SocketAddr = format!("127.0.0.1:{}", port).parse().unwrap();
+    let hybrid = std::env::var("PQC_FIXTURE_HYBRID").is_ok();
+    let start = std::time::Instant::now();
+    let stream = match tcp_deadline::connect_addresses(vec![addr], start, 1000) { Ok(s) => s, Err(e) => { eprintln!("connect: {}", e); return 3; } };
+    if stream.set_nonblocking(true).is_err() { return 3; }
+    let result = tls_observe_mac::observe(&stream, &args[3], Some(&roots), hybrid, start, 1000, "/opt/homebrew/opt/openssl/lib/libssl.4.dylib");
+    let (evidence, code) = match result { Ok(v) => v, Err(e) => { eprintln!("observe: {}", e); return 4; } };
+    println!("fixture verify_error={}", code);
+    let finding = tls_finding::observed(format!("localhost:{}", port), hybrid, evidence);
+    println!("finding-json:{}", report::Report::new(vec![finding]).render_json());
+    0
+}

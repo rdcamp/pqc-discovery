@@ -1,0 +1,51 @@
+// Experimental bounded-wait resolver. One outstanding worker per Resolver.
+use std::net::{SocketAddr, ToSocketAddrs};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+#[derive(Drop)]
+struct State { busy: bool, result: Option<Result<Vec<SocketAddr>, String>> }
+#[derive(Drop)]
+pub struct Resolver { state: Arc<Mutex<State>> }
+pub fn system_lookup(host: String, port: u16) -> Result<Vec<SocketAddr>, String> {
+    let iter = match (host.as_str(), port).to_socket_addrs() {
+        Ok(v) => v, Err(e) => return Err(format!("resolve: {}", e))
+    };
+    let addresses: Vec<SocketAddr> = iter.collect();
+    if addresses.is_empty() { return Err("resolve: no addresses".into()); }
+    Ok(addresses)
+}
+impl Resolver {
+    pub fn new() -> Self { Self { state: Arc::new(Mutex::new(State { busy: false, result: None })) } }
+    pub fn resolve_with(&mut self, host: String, port: u16, start: Instant, timeout_ms: u64, lookup: fn(String, u16) -> Result<Vec<SocketAddr>, String>) -> Result<Vec<SocketAddr>, String> {
+        if start.elapsed().as_millis() >= timeout_ms as u128 { return Err("operation timed out".into()); }
+        {
+            let mut state = self.state.lock();
+            if state.busy { return Err("resolver busy".into()); }
+            state.busy = true;
+            state.result = None;
+        }
+        let shared = self.state.clone();
+        let handle = thread::spawn(move || {
+            let result = lookup(host, port);
+            let mut state = shared.lock();
+            state.result = Some(result);
+            state.busy = false;
+        });
+        drop(handle);
+        loop {
+            if start.elapsed().as_millis() >= timeout_ms as u128 { return Err("operation timed out".into()); }
+            {
+                let mut state = self.state.lock();
+                if !state.busy {
+                    return match state.result.take() { Some(r) => r, None => Err("resolver failed".into()) };
+                }
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+    pub fn resolve(&mut self, host: String, port: u16, start: Instant, timeout_ms: u64) -> Result<Vec<SocketAddr>, String> {
+        if let Ok(ip) = host.parse::<std::net::IpAddr>() { if start.elapsed().as_millis() >= timeout_ms as u128 { return Err("operation timed out".into()); } return Ok(vec![SocketAddr::new(ip, port)]); }
+        self.resolve_with(host, port, start, timeout_ms, system_lookup)
+    }
+}

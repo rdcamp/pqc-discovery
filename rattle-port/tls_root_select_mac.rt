@@ -1,0 +1,9 @@
+// Diagnostic selection of raw roots only. Not a trust store or authentication path.
+pub fn load(paths: &crate::tls_env_paths::Paths) -> Result<Vec<Vec<u8>>, String> {
+    if crate::tls_env_paths::overridden(paths) {
+        return crate::tls_pinned_env_pem::load(paths);
+    }
+    let (roots, errors) = crate::tls_native_roots_mac::load_native_roots()?;
+    if errors != 0 { return Err("native root enumeration had errors".into()); }
+    Ok(roots)
+}

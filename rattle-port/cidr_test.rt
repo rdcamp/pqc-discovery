@@ -1,0 +1,19 @@
+mod endpoint;
+mod cidr;
+fn main() -> u8 {
+    let a = match cidr::expand("192.0.2.3/30:443", 2) { Ok(v) => v, Err(_) => return 1 };
+    if a.len() != 2 || a[0].host != "192.0.2.1" || a[1].host != "192.0.2.2" || a[0].port != 443 { return 2; }
+    let b = match cidr::expand("192.0.2.3/31:22", 2) { Ok(v) => v, Err(_) => return 3 };
+    if b.len() != 2 || b[0].host != "192.0.2.2" || b[1].host != "192.0.2.3" { return 4; }
+    let c = match cidr::expand("255.255.255.255/32:1", 1) { Ok(v) => v, Err(_) => return 5 };
+    if c.len() != 1 || c[0].host != "255.255.255.255" { return 6; }
+    let d = match cidr::expand("[2001:db8::3/126]:22", 4) { Ok(v) => v, Err(_) => return 7 };
+    if d.len() != 4 || d[0].host != "2001:db8::" || d[3].host != "2001:db8::3" { return 8; }
+    let e = match cidr::expand("[ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128]:65535", 1) { Ok(v) => v, Err(_) => return 9 };
+    if e.len() != 1 || e[0].port != 65535 { return 10; }
+    if cidr::expand("192.0.2.0/30:443", 1).is_ok() || cidr::expand("[::/0]:22", 100).is_ok() { return 11; }
+    if cidr::expand("[192.0.2.0/30]:443", 10).is_ok() || cidr::expand("2001:db8::/126:22", 10).is_ok() { return 12; }
+    if cidr::expand("192.0.2.0/33:443", 10).is_ok() || cidr::expand("[::/129]:22", 10).is_ok() { return 13; }
+    if cidr::expand("192.0.2.0/no:443", 10).is_ok() || cidr::expand("192.0.2.0/32:0", 10).is_ok() { return 14; }
+    0
+}

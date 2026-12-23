@@ -1,0 +1,60 @@
+// Experimental OpenSSL 4 negotiated metadata extraction. It does not verify trust.
+use std::ffi::CStr;
+unsafe extern "C" { fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8; }
+
+// Only explicitly mapped version/cipher combinations are accepted; unknown values fail closed.
+pub fn normalize(version: &str, cipher: &str, group: &str) -> Result<(String, String, String), String> {
+    let (v, c) = if version == "TLSv1.3" {
+        let c = match cipher {
+            "TLS_AES_128_GCM_SHA256" => "TLS13_AES_128_GCM_SHA256",
+            "TLS_AES_256_GCM_SHA384" => "TLS13_AES_256_GCM_SHA384",
+            "TLS_CHACHA20_POLY1305_SHA256" => "TLS13_CHACHA20_POLY1305_SHA256",
+            _ => return Err("unsupported TLS cipher".into()),
+        };
+        ("TLSv1_3", c)
+    } else if version == "TLSv1.2" {
+        let c = match cipher {
+            "ECDHE-ECDSA-AES256-GCM-SHA384" => "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+            "ECDHE-ECDSA-AES128-GCM-SHA256" => "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+            "ECDHE-ECDSA-CHACHA20-POLY1305" => "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+            _ => return Err("unsupported TLS cipher".into()),
+        };
+        ("TLSv1_2", c)
+    } else { return Err("unsupported TLS version".into()); };
+    if version == "TLSv1.2" && group == "X25519MLKEM768" { return Err("unsupported TLS group".into()); }
+    let g = match group {
+        "X25519MLKEM768" => "X25519MLKEM768",
+        "X25519" | "x25519" => "X25519",
+        "secp256r1" => "secp256r1",
+        "secp384r1" => "secp384r1",
+        _ => return Err("unsupported TLS group".into()),
+    };
+    Ok((v.into(), c.into(), g.into()))
+}
+
+// h and ssl must be live pointers from the same OpenSSL 4 library.
+pub unsafe fn negotiated(h: *mut u8, ssl: *mut u8) -> Result<(String, String, String), String> {
+    if h.is_null() || ssl.is_null() { return Err("invalid TLS input".into()); }
+    let a = unsafe { dlsym(h, b"SSL_get_version\0".as_ptr()) };
+    let b = unsafe { dlsym(h, b"SSL_get_current_cipher\0".as_ptr()) };
+    let c = unsafe { dlsym(h, b"SSL_CIPHER_get_name\0".as_ptr()) };
+    let d = unsafe { dlsym(h, b"SSL_ctrl\0".as_ptr()) };
+    let e = unsafe { dlsym(h, b"SSL_group_to_name\0".as_ptr()) };
+    if a.is_null() || b.is_null() || c.is_null() || d.is_null() || e.is_null() { return Err("OpenSSL metadata symbol unavailable".into()); }
+    let version: unsafe extern "C" fn(*mut u8) -> *const i8 = unsafe { std::mem::transmute(a) };
+    let cipher: unsafe extern "C" fn(*mut u8) -> *const u8 = unsafe { std::mem::transmute(b) };
+    let name: unsafe extern "C" fn(*const u8) -> *const i8 = unsafe { std::mem::transmute(c) };
+    let ctrl: unsafe extern "C" fn(*mut u8, i32, i64, *mut u8) -> i64 = unsafe { std::mem::transmute(d) };
+    let group: unsafe extern "C" fn(*mut u8, i32) -> *const i8 = unsafe { std::mem::transmute(e) };
+    let vp = unsafe { version(ssl) };
+    let cp = unsafe { cipher(ssl) };
+    let gid = unsafe { ctrl(ssl, 134, 0, std::ptr::null_mut()) } as i32;
+    if vp.is_null() || cp.is_null() || gid <= 0 { return Err("missing negotiated TLS metadata".into()); }
+    let np = unsafe { name(cp) };
+    let gp = unsafe { group(ssl, gid) };
+    if np.is_null() || gp.is_null() { return Err("missing negotiated TLS name".into()); }
+    let vs = unsafe { CStr::from_ptr(vp) }.to_str().map_err(|_| "invalid version encoding".to_string())?;
+    let ns = unsafe { CStr::from_ptr(np) }.to_str().map_err(|_| "invalid cipher encoding".to_string())?;
+    let gs = unsafe { CStr::from_ptr(gp) }.to_str().map_err(|_| "invalid group encoding".to_string())?;
+    normalize(vs, ns, gs)
+}

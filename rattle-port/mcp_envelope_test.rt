@@ -1,0 +1,50 @@
+mod json_parse;
+mod mcp_envelope;
+use json_parse::Json;
+use mcp_envelope::parse_envelope;
+fn main() -> u8 {
+    let valid = [
+        "{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":1}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"\",\"id\":\"a\\\"b\",\"params\":{},\"extra\":true}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"id\":-9223372036854775808}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"id\":9223372036854775807}"
+    ];
+    for s in valid.iter() { if parse_envelope(s).is_err() { println!("unexpected rejection: {}", s); return 1; } }
+    let invalid = [
+        "", "[]", "null", "{}", "{\"method\":\"ping\"}",
+        "{\"jsonrpc\":\"1.0\",\"method\":\"ping\"}",
+        "{\"jsonrpc\":\"2.0\",\"method\":5}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"id\":null}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"id\":true}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"id\":1.5}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"id\":9223372036854775808}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"params\":[]}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"result\":{}}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"error\":{}}",
+        "{\"jsonrpc\":\"2.0\",\"jsonrpc\":\"2.0\",\"method\":\"m\"}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"method\":\"n\"}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"id\":null,\"id\":1}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"m\",\"params\":{},\"params\":{}}"
+    ];
+    for s in invalid.iter() { if parse_envelope(s).is_ok() { println!("unexpected acceptance: {}", s); return 2; } }
+    let req = parse_envelope("{\"jsonrpc\":\"2.0\",\"method\":\"p\\u0069ng\",\"id\":\"a\\\"b\",\"params\":{\"x\":1}}").unwrap();
+    if req.method != "ping" || req.params.is_none() { return 3; }
+    match &req.id {
+        Some(Json::Text(s)) if s == "a\"b" => {},
+        _ => return 4,
+    }
+    let nil = parse_envelope("{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"params\":null}").unwrap();
+    if nil.params.is_some() { return 6; }
+    let note = parse_envelope("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}").unwrap();
+    if note.id.is_some() { return 5; }
+    for (raw, expected) in [("1.0", "1"), ("1e3", "1000"), ("-0.0", "0"), ("9007199254740991.0", "9007199254740990")] {
+        let msg = format!("{{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":{}}}", raw);
+        match parse_envelope(&msg).unwrap().id {
+            Some(Json::Number(n)) if n == expected => {},
+            _ => return 8,
+        }
+    }
+    println!("envelope tests passed");
+    0
+}

@@ -1,0 +1,141 @@
+// Experimental macOS runner for local inventory; not wired into CLI.
+// Bounded output and simplified errors differ from the Rust implementation.
+unsafe extern "C" {
+    fn pipe(fds: *mut i32) -> i32;
+    fn close(fd: i32) -> i32;
+    fn read(fd: i32, buf: *mut u8, count: usize) -> isize;
+    fn poll(fds: *mut PollFd, count: u32, timeout: i32) -> i32;
+    fn fcntl(fd: i32, cmd: i32, arg: i32) -> i32;
+    fn __error() -> *mut i32;
+    fn _NSGetEnviron() -> *mut *mut *mut u8;
+    fn posix_spawn_file_actions_init(actions: *mut *mut u8) -> i32;
+    fn posix_spawn_file_actions_adddup2(actions: *mut *mut u8, fd: i32, newfd: i32) -> i32;
+    fn posix_spawn_file_actions_addclose(actions: *mut *mut u8, fd: i32) -> i32;
+    fn posix_spawn_file_actions_addopen(actions: *mut *mut u8, fd: i32, path: *const u8, flags: i32, mode: u32) -> i32;
+    fn posix_spawn_file_actions_destroy(actions: *mut *mut u8) -> i32;
+    fn posix_spawnp(pid: *mut i32, path: *const u8, actions: *const *mut u8, attr: *const u8, argv: *const *const u8, envp: *const *const u8) -> i32;
+    fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    fn kill(pid: i32, signal: i32) -> i32;
+    fn usleep(usec: u32) -> i32;
+}
+#[derive(Drop)]
+#[repr(C)]
+struct PollFd { fd: i32, events: i16, revents: i16 }
+fn errno() -> i32 { unsafe { *__error() } }
+fn close_pair(fds: &[i32; 2]) { unsafe { close(fds[0]); close(fds[1]); } }
+fn drain(fd: i32, data: &mut Vec<u8>, eof: &mut bool) -> Result<(), String> {
+    if *eof { return Ok(()); }
+    let mut buf = [0u8; 4096];
+    loop {
+        let mut p = PollFd { fd, events: 1, revents: 0 };
+        let ready = unsafe { poll(&mut p, 1, 0) };
+        if ready == 0 { return Ok(()); }
+        if ready < 0 { if errno() == 4 { continue; } return Err(format!("poll failed: {}", errno())); }
+        let n = unsafe { read(fd, buf.as_mut_ptr(), buf.len()) };
+        if n == 0 { *eof = true; return Ok(()); }
+        if n < 0 {
+            let e = errno();
+            if e == 4 { continue; } // EINTR
+            if e == 35 { return Ok(()); } // EAGAIN macOS
+            return Err(format!("read failed: {}", e));
+        }
+        let n = n as usize;
+        if data.len() + n > 1048576 { return Err("output limit exceeded".into()); }
+        data.extend_from_slice(&buf[..n]);
+    }
+}
+// Only signal after waitpid confirms the child is still ours and unreaped.
+fn terminate_and_reap(pid: i32) {
+    let mut status = 0;
+    loop {
+        let w = unsafe { waitpid(pid, &mut status, 1) };
+        if w == pid { return; }
+        if w < 0 { if errno() == 4 { continue; } return; }
+        unsafe { kill(pid, 9); }
+        loop {
+            let r = unsafe { waitpid(pid, &mut status, 0) };
+            if r == pid { return; }
+            if r < 0 && errno() == 4 { continue; }
+            return;
+        }
+    }
+}
+pub fn run(program: &str, args: &[&str], timeout_ms: u64) -> Result<String, String> {
+    let mut storage: Vec<Vec<u8>> = Vec::new();
+    storage.push(program.as_bytes().to_vec());
+    for arg in args { storage.push(arg.as_bytes().to_vec()); }
+    for bytes in &mut storage {
+        if bytes.contains(&0) { return Err("NUL in argument".into()); }
+        bytes.push(0);
+    }
+    let mut argv: Vec<*const u8> = storage.iter().map(|v| v.as_ptr()).collect();
+    argv.push(std::ptr::null());
+    let mut out = [0i32; 2];
+    let mut err = [0i32; 2];
+    if unsafe { pipe(out.as_mut_ptr()) } != 0 { return Err("stdout pipe failed".into()); }
+    if unsafe { pipe(err.as_mut_ptr()) } != 0 { close_pair(&out); return Err("stderr pipe failed".into()); }
+    if out[0] <= 2 || out[1] <= 2 || err[0] <= 2 || err[1] <= 2 {
+        close_pair(&out); close_pair(&err); return Err("pipe setup failed".into());
+    }
+    let mut actions: *mut u8 = std::ptr::null_mut();
+    let init = unsafe { posix_spawn_file_actions_init(&mut actions) };
+    if init != 0 { close_pair(&out); close_pair(&err); return Err(format!("actions init failed: {}", init)); }
+    let mut rc = unsafe { posix_spawn_file_actions_addopen(&mut actions, 0, b"/dev/null\0".as_ptr(), 0, 0) };
+    if rc == 0 { rc = unsafe { posix_spawn_file_actions_adddup2(&mut actions, out[1], 1) }; }
+    if rc == 0 { rc = unsafe { posix_spawn_file_actions_adddup2(&mut actions, err[1], 2) }; }
+    if rc == 0 { rc = unsafe { posix_spawn_file_actions_addclose(&mut actions, out[0]) }; }
+    if rc == 0 { rc = unsafe { posix_spawn_file_actions_addclose(&mut actions, out[1]) }; }
+    if rc == 0 { rc = unsafe { posix_spawn_file_actions_addclose(&mut actions, err[0]) }; }
+    if rc == 0 { rc = unsafe { posix_spawn_file_actions_addclose(&mut actions, err[1]) }; }
+    if rc != 0 {
+        unsafe { posix_spawn_file_actions_destroy(&mut actions); }
+        close_pair(&out); close_pair(&err); return Err(format!("actions setup failed: {}", rc));
+    }
+    let mut pid = 0;
+    let start = std::time::Instant::now();
+    let env = unsafe { *_NSGetEnviron() } as *const *const u8;
+    let spawn_rc = unsafe { posix_spawnp(&mut pid, storage[0].as_ptr(), &actions, std::ptr::null(), argv.as_ptr(), env) };
+    unsafe { posix_spawn_file_actions_destroy(&mut actions); close(out[1]); close(err[1]); }
+    if spawn_rc != 0 { unsafe { close(out[0]); close(err[0]); } return Err(format!("cannot run {}: {}", program, spawn_rc)); }
+    let mut stdout: Vec<u8> = Vec::new();
+    let mut stderr: Vec<u8> = Vec::new();
+    let mut out_eof = false;
+    let mut err_eof = false;
+    let mut reaped = false;
+    let mut status = 0i32;
+    loop {
+        if let Err(e) = drain(out[0], &mut stdout, &mut out_eof) {
+            if !reaped { terminate_and_reap(pid); }
+            unsafe { close(out[0]); close(err[0]); }
+            return Err(e);
+        }
+        if let Err(e) = drain(err[0], &mut stderr, &mut err_eof) {
+            if !reaped { terminate_and_reap(pid); }
+            unsafe { close(out[0]); close(err[0]); }
+            return Err(e);
+        }
+        if !reaped {
+            let w = unsafe { waitpid(pid, &mut status, 1) };
+            if w == pid { reaped = true; }
+            else if w < 0 && errno() != 4 {
+                unsafe { close(out[0]); close(err[0]); }
+                return Err(format!("wait failed: {}", errno()));
+            }
+        }
+        if reaped && out_eof && err_eof { break; }
+        if start.elapsed().as_millis() >= timeout_ms as u128 {
+            if !reaped { terminate_and_reap(pid); }
+            unsafe { close(out[0]); close(err[0]); }
+            return Err(format!("{} timed out", program));
+        }
+        unsafe { usleep(10000); }
+    }
+    unsafe { close(out[0]); close(err[0]); }
+    let stdout = String::from_utf8_lossy(&stdout).trim().to_owned();
+    let stderr = String::from_utf8_lossy(&stderr).trim().to_owned();
+    if status != 0 {
+        let status_text = if (status & 127) == 0 { format!("exit status: {}", (status >> 8) & 255) } else { format!("status {}", status) };
+        return Err(format!("{} exited {}: {}", program, status_text, stderr));
+    }
+    if stdout.is_empty() { Ok(stderr) } else { Ok(stdout) }
+}

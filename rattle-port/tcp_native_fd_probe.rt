@@ -1,0 +1,15 @@
+// Local capability check for a native descriptor, not a TLS client.
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::io::AsRawFd;
+unsafe extern "C" { fn getsockname(fd: i32, addr: *mut u8, len: *mut u32) -> i32; }
+fn main() -> u8 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (_peer, _) = listener.accept().unwrap();
+    let fd = stream.as_raw_fd();
+    let mut buf = [0u8; 128];
+    let mut len = 128u32;
+    let rc = unsafe { getsockname(fd, buf.as_mut_ptr(), &mut len) };
+    if rc != 0 || len != 16 || buf[0] != 16 || buf[1] != 2 { return 1; }
+    0
+}

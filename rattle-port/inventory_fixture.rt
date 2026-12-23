@@ -1,0 +1,10 @@
+// Synthetic fixture only. Never searches PATH for live inventory programs.
+mod report;
+mod inventory;
+mod process_mac;
+mod inventory_collect_mac;
+fn main() {
+    let stub = "rattle-port/fixtures/inventory_stub.sh";
+    let findings = inventory_collect_mac::collect_with_programs("macos", "aarch64", stub, stub, stub, 2000);
+    println!("{}", report::Report::new(findings).render_json());
+}

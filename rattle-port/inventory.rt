@@ -1,0 +1,31 @@
+// Pure inventory finding mapping. This module performs no command execution; see experimental process_mac and fixture-only collection wiring.
+use std::collections::BTreeMap;
+use crate::report::{Finding, Priority, Status};
+
+pub fn operating_system(os: &str, architecture: &str) -> Finding {
+    let mut evidence = BTreeMap::new();
+    evidence.insert("os".into(), os.into());
+    evidence.insert("architecture".into(), architecture.into());
+    Finding { target: "local".into(), probe: "operating_system".into(),
+    status: Status::Observed, priority: Priority::Informational, evidence,
+    recommendation: "Use the operating system and application inventories to identify vendors and versions requiring PQC upgrades.".into() }
+    }
+
+pub fn version(program: &str, result: Result<String, String>) -> Finding {
+    let probe = format!("{}_version", program);
+    let output = match result { Ok(value) => value, Err(error) => return Finding::unknown("local".into(), &probe, error) };
+    if output.is_empty() { return Finding::unknown("local".into(), &probe, "empty version output".into()); }
+    let mut evidence = BTreeMap::new();
+    evidence.insert("version".into(), output);
+    Finding { target: "local".into(), probe, status: Status::Observed, priority: Priority::Informational, evidence,
+    recommendation: "Check vendor PQC support and the version actually used by each running service.".into() }
+}
+
+pub fn sshd_config(result: Result<String, String>) -> Finding {
+    let output = match result { Ok(value) => value, Err(error) => return Finding::unknown("local".into(), "sshd_configuration", error) };
+    let mut evidence = BTreeMap::new();
+    for line in output.lines() { if let Some((key, value)) = line.split_once(' ') { if key == "kexalgorithms" || key == "hostkeyalgorithms" || key == "ciphers" || key == "macs" { evidence.insert(key.into(), value.into()); } } }
+    if evidence.is_empty() { return Finding::unknown("local".into(), "sshd_configuration", "sshd returned no recognized crypto settings".into()); }
+    Finding { target: "local".into(), probe: "sshd_configuration".into(), status: Status::Observed, priority: Priority::Review, evidence,
+    recommendation: "Compare effective default SSH settings with remote observations; Match rules, service arguments, and other SSH servers may differ.".into() }
+    }

@@ -1,0 +1,10 @@
+use std::sync::{Arc, Mutex};
+use std::thread;
+fn main() -> u8 {
+    let state = Arc::new(Mutex::new(0u8));
+    let copy = state.clone();
+    let handle = thread::spawn(move || { let mut value = copy.lock(); *value = 7; });
+    handle.join();
+    let value = state.lock();
+    if *value == 7 { 0 } else { 1 }
+}

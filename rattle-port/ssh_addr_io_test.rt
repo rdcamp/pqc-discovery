@@ -1,0 +1,46 @@
+mod endpoint;
+mod ssh_addr_io;
+mod ssh_kex;
+mod ssh_packet;
+mod ssh_exchange_io;
+mod ssh_deadline_io;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::time::{Duration, Instant};
+fn main() -> u8 {
+    let hostname = endpoint::Endpoint { host: "invalid.example".into(), port: 22 };
+    match ssh_addr_io::exchange_numeric(&hostname, 100, &[42u8; 16], &[99u8; 11]) { Err(e) => { if e != "numeric IP address required" { return 4; } }, Ok(_) => return 4 };
+    let zero = endpoint::Endpoint { host: "127.0.0.1".into(), port: 1 };
+    match ssh_addr_io::exchange_numeric(&zero, 0, &[42u8; 16], &[99u8; 11]) { Err(e) => { if e != "operation timed out" { return 5; } }, Ok(_) => return 5 };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || -> u8 {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let packet = ssh_packet::client(&[42u8; 16], &[99u8; 11]).unwrap();
+        stream.write_all(b"SSH-2.0-fixture\r\n").unwrap();
+        stream.write_all(&packet).unwrap();
+        let mut id = vec![0u8; b"SSH-2.0-pqc-discovery_0.1\r\n".len()];
+        if stream.read_exact(&mut id).is_err() || id != b"SSH-2.0-pqc-discovery_0.1\r\n" { return 1; }
+        let mut received = vec![0u8; packet.len()];
+        if stream.read_exact(&mut received).is_err() || received != packet { return 2; }
+        0
+    });
+    let ep = endpoint::Endpoint { host: "127.0.0.1".into(), port: addr.port() };
+    let result = ssh_addr_io::exchange_numeric(&ep, 1000, &[42u8; 16], &[99u8; 11]);
+    let (banner, kex, _) = match result { Ok(v) => v, Err(_) => { server.join(); return 1; } };
+    if server.join() != 0 || banner != "SSH-2.0-fixture" || kex.len() != 3 { return 2; }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (_stream, _) = listener.accept().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+    });
+    let ep = endpoint::Endpoint { host: "127.0.0.1".into(), port: addr.port() };
+    let start = Instant::now();
+    let result = ssh_addr_io::exchange_numeric(&ep, 80, &[42u8; 16], &[99u8; 11]);
+    let elapsed = start.elapsed().as_millis();
+    server.join();
+    if result.is_ok() || elapsed < 40 || elapsed > 250 { return 3; }
+    0
+}

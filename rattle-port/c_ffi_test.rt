@@ -1,0 +1,2 @@
+unsafe extern "C" { fn getpid() -> i32; }
+fn main() -> u8 { if unsafe { getpid() } <= 0 { return 1; } 0 }

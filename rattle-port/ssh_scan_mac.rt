@@ -1,0 +1,12 @@
+// Experimental macOS entropy wrapper for numeric SSH observations. Not wired into the CLI.
+use crate::{endpoint, report, ssh_scan_numeric};
+unsafe extern "C" {
+    fn getentropy(buffer: *mut u8, length: usize) -> i32;
+    fn __error() -> *mut i32;
+}
+pub fn scan(ep: &endpoint::Endpoint, timeout_ms: u64) -> report::Finding {
+    let mut bytes = [0u8; 32];
+    let rc = unsafe { getentropy(bytes.as_mut_ptr(), bytes.len()) };
+    if rc != 0 { return report::Finding::unknown(endpoint::endpoint_label(ep), "ssh", format!("random SSH entropy: errno {}", unsafe { *__error() })); }
+    ssh_scan_numeric::scan_numeric(ep, timeout_ms, &bytes[..16], &bytes[16..])
+}

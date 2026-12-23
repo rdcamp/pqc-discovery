@@ -1,0 +1,27 @@
+mod report;
+mod ssh_kex;
+mod ssh_finding;
+use ssh_finding::observed;
+fn main() -> u8 {
+    let review = observed("example:22".into(), "SSH-2.0-test".into(), vec!["mlkem768x25519-sha256".into(), "curve25519-sha256".into()], vec!["ssh-ed25519".into()]);
+    let report = report::Report::new(vec![review]);
+    let json = report.render_json();
+    if report.fails_high_gate() || !json.contains("\"priority\": \"review\"") || !json.contains("\"recognized_hybrid_advertised\": \"true\"") || !json.contains("mlkem768x25519-sha256,curve25519-sha256") { return 1; }
+    let high = observed("example:22".into(), "SSH-2.0-test".into(), vec!["curve25519-sha256".into()], vec!["ssh-ed25519".into()]);
+    let report = report::Report::new(vec![high]);
+    let json = report.render_json();
+    if !report.fails_high_gate() || !json.contains("\"priority\": \"high\"") || !json.contains("\"recognized_hybrid_advertised\": \"false\"") { return 2; }
+    let mut payload = vec![20u8];
+    payload.extend_from_slice(&[0u8; 16]);
+    payload.extend_from_slice(&[0, 0, 0, 21]); payload.extend_from_slice("mlkem768x25519-sha256".as_bytes());
+    payload.extend_from_slice(&[0, 0, 0, 11]); payload.extend_from_slice("ssh-ed25519".as_bytes());
+    for _ in 0..6 { payload.extend_from_slice(&[0, 0, 0, 1, 120]); }
+    payload.extend_from_slice(&[0u8; 13]);
+    let (kex, host_keys) = match ssh_kex::parse_kexinit(&payload) { Ok(value) => value, Err(_) => return 3 };
+    let parsed = observed("example:22".into(), "SSH-2.0-test".into(), kex, host_keys);
+    let report = report::Report::new(vec![parsed]);
+    let json = report.render_json();
+    if report.fails_high_gate() || !json.contains("\"advertised_host_key_algorithms\": \"ssh-ed25519\"") || !json.contains("\"recognized_hybrid_advertised\": \"true\"") { return 4; }
+    0
+    
+}

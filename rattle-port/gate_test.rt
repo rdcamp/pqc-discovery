@@ -1,0 +1,14 @@
+// Prototype of the per-finding portion of Report::fails_high_gate.
+// Evidence flags are true only when the corresponding value is exactly "unknown".
+fn finding_fails_high_gate(status_unknown: bool, priority_high: bool, certificate_trust_unknown: bool, leaf_auth_risk_unknown: bool) -> bool {
+    status_unknown || priority_high || certificate_trust_unknown || leaf_auth_risk_unknown
+}
+
+fn main() -> u8 {
+    if finding_fails_high_gate(false, false, false, false) { return 1; }
+    if !finding_fails_high_gate(true, false, false, false) { return 2; }
+    if !finding_fails_high_gate(false, true, false, false) { return 3; }
+    if !finding_fails_high_gate(false, false, true, false) { return 4; }
+    if !finding_fails_high_gate(false, false, false, true) { return 5; }
+    0
+}

@@ -1,0 +1,45 @@
+// Pure experimental validation only: no tool execution or endpoint I/O.
+use crate::json_parse::Json;
+use crate::mcp_envelope::Envelope;
+
+// 1 = invalid call parameters, 2 = unknown tool, 3 = invalid arguments.
+// Success is only extraction; it does not validate or contact an endpoint.
+pub fn validate(e: &Envelope) -> Result<(String, String), u8> {
+    if e.method != "tools/call" { return Err(1); }
+    let fields = match &e.params {
+        Some(Json::Object(fields)) => fields,
+        _ => return Err(1),
+    };
+    let mut name: Option<&str> = None;
+    let mut args: Option<&Json> = None;
+    let mut seen_args = false;
+    for (key, value) in fields {
+        if key == "name" {
+            if name.is_some() { return Err(1); }
+            name = match value { Json::Text(s) => Some(s.as_str()), _ => return Err(1) };
+        } else if key == "arguments" {
+            if seen_args { return Err(1); }
+            seen_args = true;
+            args = match value {
+                Json::Null => return Err(1),
+                Json::Object(_) => Some(value),
+                _ => return Err(1),
+            };
+        }
+    }
+    let name = match name { Some(s) => s, None => return Err(1) };
+    if name != "scan_ssh" && name != "scan_tls" { return Err(2); }
+    let fields = match args {
+        Some(Json::Object(fields)) => fields,
+        _ => return Err(3),
+    };
+    let mut target: Option<&str> = None;
+    for (key, value) in fields {
+        if key == "target" {
+            if target.is_some() { return Err(3); }
+            target = match value { Json::Text(s) => Some(s.as_str()), _ => return Err(3) };
+        }
+    }
+    let target = match target { Some(s) => s, None => return Err(3) };
+    Ok((name.to_string(), target.to_string()))
+}

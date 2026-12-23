@@ -1,0 +1,18 @@
+// Allocation/cleanup smoke test only; no connections.
+mod tls_owner_mac;
+fn create(early: bool) -> Result<(), String> {
+    let mut owner = unsafe { tls_owner_mac::Owner::open_path("/opt/homebrew/opt/openssl/lib/libssl.4.dylib") }?;
+    assert!(!owner.handle().is_null());
+    assert!(!owner.ctx().is_null());
+    assert!(owner.ssl().is_null());
+    if early { return Ok(()); }
+    owner.create_ssl()?;
+    assert!(!owner.ssl().is_null());
+    assert!(owner.create_ssl().is_err());
+    Ok(())
+}
+fn main() {
+    assert!(unsafe { tls_owner_mac::Owner::open_path("") }.is_err());
+    assert!(unsafe { tls_owner_mac::Owner::open_path("/nonexistent/libssl.4.dylib") }.is_err());
+    for i in 0..100 { create(i % 2 == 0).unwrap(); }
+}

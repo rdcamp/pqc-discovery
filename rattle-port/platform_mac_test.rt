@@ -1,0 +1,11 @@
+unsafe extern "C" { fn uname(buf: *mut u8) -> i32; }
+fn main() -> u8 {
+    let mut b = [0u8; 1280];
+    if unsafe { uname(b.as_mut_ptr()) } != 0 { return 1; }
+    let mut i = 0usize;
+    while i < 256 && b[i] != 0 { i += 1; }
+    let mut j = 1024usize;
+    while j < 1280 && b[j] != 0 { j += 1; }
+    println!("sys={} machine={}", String::from_utf8_lossy(&b[..i]), String::from_utf8_lossy(&b[1024..j]));
+    0
+}

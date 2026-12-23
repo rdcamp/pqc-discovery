@@ -1,0 +1,12 @@
+// Experimental macOS collection wiring. Not part of the fail-closed CLI.
+// Callers supply the platform labels and executable paths; tests use fixtures only.
+use crate::report::Finding;
+use crate::{inventory, process_mac};
+pub fn collect_with_programs(os: &str, architecture: &str, ssh: &str, openssl: &str, sshd: &str, timeout_ms: u64) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    findings.push(inventory::operating_system(os, architecture));
+    findings.push(inventory::version("ssh", process_mac::run(ssh, &["-V"], timeout_ms)));
+    findings.push(inventory::version("openssl", process_mac::run(openssl, &["version"], timeout_ms)));
+    findings.push(inventory::sshd_config(process_mac::run(sshd, &["-T"], timeout_ms)));
+    findings
+}

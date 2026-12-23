@@ -1,0 +1,83 @@
+// Partial argument parser; no filesystem access, discovery, help, version or MCP.
+#[derive(Drop)]
+pub struct Cli {
+    pub local: bool, pub format: String, pub fail_on_high: bool,
+    pub max_targets: u64, pub timeout: u64, pub delay_ms: u64,
+    pub tls: Vec<String>, pub ssh: Vec<String>, pub targets: Vec<String>,
+    pub nmap_xml: Vec<String>, pub ca_file: Option<String>,
+}
+pub fn parse_args(args: &[String]) -> Result<Cli, String> {
+    let mut result = Cli { local: false, format: "text".into(), fail_on_high: false, max_targets: 256, timeout: 5, delay_ms: 250, tls: Vec::new(), ssh: Vec::new(), targets: Vec::new(), nmap_xml: Vec::new(), ca_file: None };
+    let mut seen_format = false;
+    let mut seen_fail = false;
+    let mut seen_max = false;
+    let mut seen_timeout = false;
+    let mut seen_delay = false;
+    let mut i = 1;
+    while i < args.len() {
+        let token = args[i].as_str();
+        let (name, inline) = match token.split_once('=') { Some((name, value)) => (name, Some(value)), None => (token, None) };
+        if name == "--local" {
+            if inline.is_some() || result.local { return Err("invalid or duplicate --local".into()); }
+            result.local = true;
+            i += 1;
+            continue;
+        }
+        if name != "--format" && name != "--fail-on" && name != "--max-targets" && name != "--timeout" && name != "--delay-ms" && name != "--tls" && name != "--ssh" && name != "--targets" && name != "--nmap-xml" && name != "--ca-file" {
+            return Err(format!("unsupported argument {}", name));
+        }
+        let value = match inline {
+            Some(value) => value,
+            None => {
+                if i + 1 >= args.len() || (args[i + 1].starts_with('-') && args[i + 1] != "-") { return Err(format!("missing value for {}", name)); }
+                i += 1;
+                args[i].as_str()
+            }
+        };
+        match name {
+            "--format" => {
+                if seen_format { return Err("duplicate --format".into()); }
+                if value != "text" && value != "json" && value != "cbom" { return Err("invalid format".into()); }
+                result.format = value.into(); seen_format = true;
+            }
+            "--fail-on" => {
+                if seen_fail || value != "high" { return Err("invalid or duplicate --fail-on".into()); }
+                result.fail_on_high = true; seen_fail = true;
+            }
+            "--max-targets" | "--timeout" | "--delay-ms" => {
+                let n: u64 = match value.parse() { Ok(n) => n, Err(_) => return Err("invalid numeric value".into()) };
+                let max = if name == "--max-targets" { 65536 } else if name == "--timeout" { 300 } else { 60000 };
+                if n < 1 || n > max { return Err("numeric value out of range".into()); }
+                if name == "--max-targets" { if seen_max { return Err("duplicate --max-targets".into()); } result.max_targets = n; seen_max = true; }
+                else if name == "--timeout" { if seen_timeout { return Err("duplicate --timeout".into()); } result.timeout = n; seen_timeout = true; }
+                else { if seen_delay { return Err("duplicate --delay-ms".into()); } result.delay_ms = n; seen_delay = true; }
+            }
+            "--tls" => result.tls.push(value.into()),
+            "--ssh" => result.ssh.push(value.into()),
+            "--targets" => result.targets.push(value.into()),
+            "--nmap-xml" => result.nmap_xml.push(value.into()),
+            "--ca-file" => { if result.ca_file.is_some() { return Err("duplicate --ca-file".into()); } result.ca_file = Some(value.into()); }
+            _ => return Err("unsupported argument".into()),
+        }
+        i += 1;
+    }
+    Ok(result)
+}
+fn main() -> u8 {
+    let default = vec!["pqc".into()];
+    let cli = match parse_args(&default) { Ok(cli) => cli, Err(_) => return 1 };
+    if cli.local || cli.format != "text" || cli.fail_on_high || cli.max_targets != 256 || cli.timeout != 5 || cli.delay_ms != 250 { return 2; }
+    let args = vec!["pqc".into(), "--local".into(), "--format=json".into(), "--fail-on=high".into(), "--max-targets=65536".into(), "--timeout".into(), "300".into(), "--delay-ms=60000".into(), "--tls=a:443".into(), "--tls".into(), "b:443".into(), "--ssh=c:22".into(), "--targets=-".into(), "--targets".into(), "more.txt".into(), "--nmap-xml=a.xml".into(), "--nmap-xml".into(), "b.xml".into(), "--ca-file=ca.pem".into()];
+    let cli = match parse_args(&args) { Ok(cli) => cli, Err(_) => return 3 };
+    if !cli.local || cli.format != "json" || !cli.fail_on_high || cli.max_targets != 65536 || cli.timeout != 300 || cli.delay_ms != 60000 { return 4; }
+    if cli.tls.len() != 2 || cli.ssh.len() != 1 || cli.targets.len() != 2 || cli.nmap_xml.len() != 2 || cli.ca_file != Some("ca.pem".into()) { return 5; }
+    if cli.targets[0] != "-" || cli.targets[1] != "more.txt" || cli.nmap_xml[1] != "b.xml" { return 6; }
+    if parse_args(&vec!["pqc".into(), "--format".into()]).is_ok() { return 7; }
+    if parse_args(&vec!["pqc".into(), "--format=bad".into()]).is_ok() { return 8; }
+    if parse_args(&vec!["pqc".into(), "--timeout=0".into()]).is_ok() || parse_args(&vec!["pqc".into(), "--delay-ms=60001".into()]).is_ok() { return 9; }
+    if parse_args(&vec!["pqc".into(), "--max-targets=x".into()]).is_ok() || parse_args(&vec!["pqc".into(), "--tls".into(), "--local".into()]).is_ok() { return 10; }
+    if parse_args(&vec!["pqc".into(), "--format=json".into(), "--format".into(), "text".into()]).is_ok() { return 11; }
+    if parse_args(&vec!["pqc".into(), "--timeout=2".into(), "--timeout=3".into()]).is_ok() || parse_args(&vec!["pqc".into(), "--local".into(), "--local".into()]).is_ok() { return 12; }
+    if parse_args(&vec!["pqc".into(), "--ca-file=a".into(), "--ca-file=b".into()]).is_ok() || parse_args(&vec!["pqc".into(), "--mcp".into()]).is_ok() { return 13; }
+    0
+}

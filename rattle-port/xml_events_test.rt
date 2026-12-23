@@ -1,0 +1,15 @@
+mod xml_events_mac;
+fn main() -> u8 {
+    let xml = "<!DOCTYPE nmaprun><nmaprun x='a&amp;b'><host status='up'/><host><state/></host></nmaprun>";
+    let events = match xml_events_mac::read_events(xml) { Ok(v) => v, Err(_) => return 1 };
+    if events.len() != 6 { return 2; }
+    if events[0].name != "nmaprun" || events[0].kind != 1 || events[0].depth != 0 || events[0].empty { return 3; }
+    if events[0].attrs.len() != 1 || events[0].attrs[0].0 != "x" || events[0].attrs[0].1 != "a&b" { return 4; }
+    if events[1].name != "host" || !events[1].empty || events[1].depth != 1 { return 5; }
+    if events[1].attrs[0].1 != "up" || events[4].kind != 15 || events[5].name != "nmaprun" { return 6; }
+    if xml_events_mac::read_events("<a><b></a>").is_ok() { return 7; }
+    if xml_events_mac::read_events("<!DOCTYPE nmaprun SYSTEM 'file:///nonexistent'><nmaprun/>").is_ok() { return 8; }
+    if xml_events_mac::read_events("<!DOCTYPE nmaprun [<!ENTITY x SYSTEM 'file:///nonexistent'>]><nmaprun>&x;</nmaprun>").is_ok() { return 9; }
+    if xml_events_mac::read_events("<a>\0</a>").is_ok() { return 10; }
+    0
+}

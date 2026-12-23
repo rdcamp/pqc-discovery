@@ -1,0 +1,63 @@
+// Experimental bounded PEM scanner. Not a trust store or authentication.
+fn known(label: &[u8]) -> bool {
+    label == b"CERTIFICATE" || label == b"PUBLIC KEY" ||
+    label == b"RSA PRIVATE KEY" || label == b"PRIVATE KEY" ||
+    label == b"EC PRIVATE KEY" || label == b"X509 CRL" ||
+    label == b"CERTIFICATE REQUEST" || label == b"ECHCONFIG"
+}
+pub fn scan(data: &[u8]) -> (Vec<Vec<u8>>, usize) {
+    let (certs, errors, _) = scan_limited(data, usize::MAX);
+    (certs, errors)
+}
+pub fn scan_limited(data:&[u8], limit:usize) -> (Vec<Vec<u8>>, usize, bool) {
+    let mut certs: Vec<Vec<u8>> = Vec::new();
+    let mut errors = 0usize;
+    if data.len() > 16777216 { return (certs, 1, false); }
+    let mut pos = 0usize;
+    let mut active = false;
+    let mut label: Vec<u8> = Vec::new();
+    let mut body: Vec<u8> = Vec::new();
+    while pos < data.len() {
+        let start = pos;
+        while pos < data.len() && data[pos] != 10 { pos += 1; }
+        if pos < data.len() { pos += 1; }
+        let line = &data[start..pos];
+        if line.starts_with(b"-----BEGIN ") {
+            let mut j = line.len();
+            let mut trailer = 0usize;
+            let mut first = j;
+            while j > 0 {
+                j -= 1;
+                let c = line[j];
+                if c == 45 { trailer += 1; first = j; }
+                else if c == 10 || c == 13 || c == 32 { continue; }
+                else { break; }
+            }
+            if trailer != 5 || first < 11 {
+                errors += 1; active = false; body.clear();
+            } else {
+                label = line[11..first].to_vec(); active = true;
+            }
+            continue;
+        }
+        let endpos = 9 + label.len();
+        if active && line.len() >= endpos + 5 && line.starts_with(b"-----END ") &&
+            &line[9..endpos] == label.as_slice() && line[endpos..].starts_with(b"-----") {
+            if known(&label) {
+                match crate::tls_base64::decode(&body) {
+                    Ok(bytes) => { if label.as_slice() == b"CERTIFICATE" { if certs.len() >= limit { return (certs, errors, true); } certs.push(bytes); } }
+                    Err(_) => { errors += 1; }
+                }
+            }
+            active = false; body.clear();
+            continue;
+        }
+        if active {
+            if body.len() + line.len() > 8388608 {
+                errors += 1; active = false; body.clear();
+            } else { body.extend_from_slice(line); }
+        }
+    }
+    if active { errors += 1; }
+    (certs, errors, false)
+}

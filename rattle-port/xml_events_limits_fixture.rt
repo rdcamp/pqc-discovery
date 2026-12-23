@@ -1,0 +1,7 @@
+// Local-only event reader limit fixture.
+mod input;
+mod xml_events_mac;
+fn main() -> u8 {
+    let xml = match input::read_stdin() { Ok(v) => v, Err(_) => return 2 };
+    match xml_events_mac::read_events(&xml) { Ok(_) => 0, Err(_) => 2 }
+}

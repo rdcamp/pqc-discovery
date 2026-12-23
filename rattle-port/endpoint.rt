@@ -1,0 +1,44 @@
+// Standalone endpoint parsing prototype; local checks are in main below.
+use std::net::IpAddr;
+
+#[derive(Drop)]
+pub struct Endpoint {
+    pub host: String,
+    pub port: u16,
+}
+
+pub fn parse_endpoint(value: &str) -> Result<Endpoint, String> {
+    let (host, port) = match value.rsplit_once(':') { Some(parts) => parts, None => return Err("expected hostname:port or [IPv6]:port".into()) };
+    let host = if host.starts_with('[') && host.ends_with(']') {
+    let inner = &host[1..host.len() - 1];
+    if !matches!(inner.parse::<IpAddr>(), Ok(IpAddr::V6(_))) { return Err("brackets require a valid IPv6 address".into()); }
+    inner
+    } else {
+    if host.is_empty() || host.contains(':') || host.starts_with('-') || host.chars().any(|c| c.is_whitespace() || c.is_control()) { return Err("invalid host; IPv6 addresses must be bracketed".into()); }
+    host
+    };
+    let port: u16 = match port.parse::<u16>() { Ok(p) => p, Err(_) => return Err("port must be a number from 1 to 65535".into()) };
+    if port == 0 { return Err("port must be a number from 1 to 65535".into()); }
+    Ok(Endpoint { host: host.into(), port })
+    }
+
+pub fn endpoint_label(ep: &Endpoint) -> String { if ep.host.contains(':') { format!("[{}]:{}", ep.host, ep.port) } else { format!("{}:{}", ep.host, ep.port) } }
+
+fn expect_error(value: &str, expected: &str) -> bool { match parse_endpoint(value) { Err(e) => e == expected, Ok(_) => false } }
+
+fn main() -> u8 {
+    let ep = match parse_endpoint("example.com:443") { Ok(e) => e, Err(_) => return 1 };
+    if ep.host != "example.com" || ep.port != 443 || endpoint_label(&ep) != "example.com:443" { return 2; }
+    let ip = match parse_endpoint("[2001:db8::1]:22") { Ok(e) => e, Err(_) => return 3 };
+    if ip.host != "2001:db8::1" || ip.port != 22 || endpoint_label(&ip) != "[2001:db8::1]:22" { return 4; }
+    if !expect_error("host", "expected hostname:port or [IPv6]:port") { return 5; }
+    if !expect_error("[not-ip]:443", "brackets require a valid IPv6 address") { return 6; }
+    if !expect_error("2001:db8::1:443", "invalid host; IPv6 addresses must be bracketed") { return 7; }
+    if !expect_error(":22", "invalid host; IPv6 addresses must be bracketed") { return 8; }
+    if !expect_error("-host:22", "invalid host; IPv6 addresses must be bracketed") { return 9; }
+    if !expect_error("bad host:22", "invalid host; IPv6 addresses must be bracketed") { return 10; }
+    if !expect_error("host:0", "port must be a number from 1 to 65535") { return 11; }
+    if !expect_error("host:65536", "port must be a number from 1 to 65535") { return 12; }
+    if !expect_error("host:abc", "port must be a number from 1 to 65535") { return 13; }
+    0
+}

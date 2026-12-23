@@ -1,0 +1,24 @@
+// macOS local capability check, not a process runner.
+unsafe extern "C" {
+    fn posix_spawn(pid: *mut i32, path: *const u8, actions: *const u8, attr: *const u8, argv: *const *const u8, envp: *const *const u8) -> i32;
+    fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    fn kill(pid: i32, signal: i32) -> i32;
+    fn usleep(usec: u32) -> i32;
+}
+fn main() -> u8 {
+    let path = b"/bin/sleep\0";
+    let arg = b"2\0";
+    let argv = [path.as_ptr(), arg.as_ptr(), std::ptr::null()];
+    let envp = [std::ptr::null()];
+    let mut pid = 0;
+    if unsafe { posix_spawn(&mut pid, path.as_ptr(), std::ptr::null(), std::ptr::null(), argv.as_ptr(), envp.as_ptr()) } != 0 { return 1; }
+    unsafe { usleep(100000); }
+    let mut status = 0;
+    let w = unsafe { waitpid(pid, &mut status, 1) }; // WNOHANG
+    if w == pid { return 2; }
+    if w != 0 { return 3; } // Do not signal an uncertain PID.
+    let k = unsafe { kill(pid, 9) }; // SIGKILL
+    let reaped = unsafe { waitpid(pid, &mut status, 0) };
+    if k != 0 || reaped != pid || (status & 0x7f) != 9 { return 4; }
+    0
+}

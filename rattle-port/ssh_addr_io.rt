@@ -1,0 +1,12 @@
+// Experimental numeric-address SSH connector; caller supplies entropy.
+use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::time::{Duration, Instant};
+use crate::{endpoint, ssh_deadline_io};
+pub fn exchange_numeric(ep: &endpoint::Endpoint, timeout_ms: u64, cookie: &[u8], entropy: &[u8]) -> Result<(String, Vec<String>, Vec<String>), String> {
+    let ip = match ep.host.parse::<IpAddr>() { Ok(ip) => ip, Err(_) => return Err("numeric IP address required".into()) };
+    if timeout_ms == 0 { return Err("operation timed out".into()); }
+    let addr = SocketAddr::new(ip, ep.port);
+    let start = Instant::now();
+    let stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(timeout_ms)) { Ok(stream) => stream, Err(e) => return Err(format!("connect to SSH endpoint: {}", e)) };
+    ssh_deadline_io::exchange_from(stream, start, timeout_ms, cookie, entropy)
+}

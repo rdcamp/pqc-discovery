@@ -1,0 +1,53 @@
+mod endpoint;
+mod resolver;
+mod ssh_resolved_io;
+mod ssh_kex;
+mod ssh_packet;
+mod ssh_exchange_io;
+mod ssh_deadline_io;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
+fn main() -> u8 {
+    let mut r = resolver::Resolver::new();
+    let zero = endpoint::Endpoint { host: "localhost".into(), port: 1 };
+    match ssh_resolved_io::exchange_resolved(&mut r, &zero, 0, &[42u8; 16], &[99u8; 11]) { Err(e) => if e != "operation timed out" { return 1; }, Ok(_) => return 2 }
+    for host in ["localhost", "127.0.0.1", "fallback"] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let server = std::thread::spawn(move || -> u8 {
+            let start = Instant::now();
+            let (mut stream, _) = loop { match listener.accept() { Ok(v) => break v, Err(_) => { if start.elapsed().as_millis() > 2000 { return 1; } std::thread::sleep(Duration::from_millis(1)); } } };
+            stream.set_nonblocking(false).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+            let packet = ssh_packet::client(&[42u8; 16], &[99u8; 11]).unwrap();
+            if stream.write_all(b"SSH-2.0-fixture\r\n").is_err() || stream.write_all(&packet).is_err() { return 2; }
+            let mut id = vec![0u8; b"SSH-2.0-pqc-discovery_0.1\r\n".len()];
+            if stream.read_exact(&mut id).is_err() || id != b"SSH-2.0-pqc-discovery_0.1\r\n" { return 3; }
+            let mut received = vec![0u8; packet.len()];
+            if stream.read_exact(&mut received).is_err() || received != packet { return 4; }
+            0
+        });
+        let ep = endpoint::Endpoint { host: host.into(), port: addr.port() };
+        let result = if host == "fallback" {
+            let refused: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
+            ssh_resolved_io::exchange_addresses(vec![refused, addr], Instant::now(), 1000, &[42u8; 16], &[99u8; 11])
+        } else {
+            ssh_resolved_io::exchange_resolved(&mut r, &ep, 1000, &[42u8; 16], &[99u8; 11])
+        };
+        let (banner, kex, _) = match result { Ok(v) => v, Err(_) => { server.join(); return 3; } };
+        if server.join() != 0 || banner != "SSH-2.0-fixture" || kex.len() != 3 { return 4; }
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let server = std::thread::spawn(move || -> u8 { let start = Instant::now(); loop { match listener.accept() { Ok((_stream, _)) => { std::thread::sleep(Duration::from_millis(300)); return 0; }, Err(_) => { if start.elapsed().as_millis() > 2000 { return 1; } std::thread::sleep(Duration::from_millis(1)); } } } });
+    let ep = endpoint::Endpoint { host: "localhost".into(), port: addr.port() };
+    let start = Instant::now();
+    let result = ssh_resolved_io::exchange_resolved(&mut r, &ep, 80, &[42u8; 16], &[99u8; 11]);
+    let elapsed = start.elapsed().as_millis();
+    if server.join() != 0 { return 6; }
+    if result.is_ok() || elapsed < 40 || elapsed > 250 { return 5; }
+    0
+}

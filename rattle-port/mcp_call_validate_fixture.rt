@@ -1,0 +1,22 @@
+// Pipe-only classifier; never executes a tool or contacts an endpoint.
+mod json_parse;
+mod mcp_envelope;
+mod mcp_framing;
+mod mcp_call_validate;
+use std::io::{BufReader, Write};
+fn main() -> u8 {
+    let mut reader = BufReader::new(std::io::stdin());
+    loop {
+        let raw = match mcp_framing::read_frame(&mut reader) {
+            Ok(Some(s)) => s, Ok(None) => return 0, Err(_) => return 1,
+        };
+        let e = match mcp_envelope::parse_envelope(&raw) {
+            Ok(e) => e, Err(_) => return 2,
+        };
+        let code = match mcp_call_validate::validate(&e) {
+            Ok(_) => 0, Err(n) => n,
+        };
+        println!("{}", code);
+        if std::io::stdout().flush().is_err() { return 3; }
+    }
+}

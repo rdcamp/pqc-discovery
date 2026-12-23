@@ -1,0 +1,28 @@
+// Experimental macOS XML collector used by the incomplete CLI.
+// XML handling remains unaudited and intentionally conservative.
+use crate::{cli_args_test, input, target_set, nmap_xml_mac, nmap_model};
+pub fn collect(cli: &cli_args_test::Cli) -> Result<target_set::TargetSet, String> {
+    let mut stdin_count = 0;
+    for path in cli.targets.iter() { if path == "-" { stdin_count += 1; } }
+    for path in cli.nmap_xml.iter() { if path == "-" { stdin_count += 1; } }
+    if stdin_count > 1 { return Err("stdin can only be used by one --targets or --nmap-xml input".into()); }
+    let mut targets = target_set::TargetSet::new(cli.max_targets as usize);
+    for spec in cli.tls.iter() {
+        if let Err(e) = targets.add("tls", spec) { return Err(format!("invalid --tls target {}: {}", spec, e)); }
+    }
+    for spec in cli.ssh.iter() {
+        if let Err(e) = targets.add("ssh", spec) { return Err(format!("invalid --ssh target {}: {}", spec, e)); }
+    }
+    for path in cli.targets.iter() {
+        let text = if path == "-" { input::read_stdin() } else { input::read_file(path) };
+        let text = match text { Ok(v) => v, Err(e) => return Err(e) };
+        if let Err(e) = targets.add_text(&text, path) { return Err(e); }
+    }
+    for path in cli.nmap_xml.iter() {
+        let text = if path == "-" { input::read_stdin() } else { input::read_file(path) };
+        let text = match text { Ok(v) => v, Err(e) => return Err(e) };
+        let hosts = match nmap_xml_mac::parse(&text) { Ok(v) => v, Err(e) => return Err(format!("parse Nmap XML from {}: {}", path, e)) };
+        if let Err(e) = nmap_model::add_hosts(&mut targets, &hosts, path) { return Err(e); }
+    }
+    Ok(targets)
+}

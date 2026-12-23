@@ -1,0 +1,15 @@
+// Experimental offline composition only. Not a trust store or authentication path.
+fn noop(_: u8) -> Result<(), String> { Ok(()) }
+pub fn load(path: &std::ffi::OsStr) -> Result<Vec<Vec<u8>>, String> {
+    let items = crate::tls_dir_read_mac::read_directory(path, 256, 16 * 1024 * 1024, 32 * 1024 * 1024, noop)?;
+    let mut certs: Vec<Vec<u8>> = Vec::new();
+    for (_, data) in items {
+        let (mut found, errors, exceeded) = crate::tls_pem::scan_limited(&data, 4096 - certs.len());
+        if exceeded { return Err("certificate count exceeded".into()); }
+        if errors > 0 { return Err("PEM parse error".into()); }
+        certs.append(&mut found);
+    }
+    certs.sort();
+    certs.dedup();
+    Ok(certs)
+}

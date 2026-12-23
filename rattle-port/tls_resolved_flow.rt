@@ -1,0 +1,49 @@
+// Experimental TLS observation. Diagnostic only; never authenticates peers.
+use crate::{cli_args_test, endpoint, report, resolver, target_set, tcp_deadline, tls_env_paths, tls_trust_inputs_mac, tls_observe_mac, tls_finding, ssh_resolved_flow};
+use std::net::{IpAddr, SocketAddr};
+use std::time::{Duration, Instant};
+
+pub fn run_collected(cli: &cli_args_test::Cli, targets: &target_set::TargetSet) -> Result<(String, u8), String> {
+    if cli.local || !targets.ssh.is_empty() || targets.tls.is_empty() { return Err("this flow requires TLS-only targets".into()); }
+    let ca_path = match &cli.ca_file { Some(path) => Some(std::path::PathBuf::from(path)), None => None };
+    let (roots, trust_error) = match tls_trust_inputs_mac::load(&ca_path, &tls_env_paths::from_env()) {
+        Ok(v) => (Some(v), None),
+        Err(e) => (None, Some(e)),
+    };
+    let mut dns = resolver::Resolver::new();
+    let mut findings = Vec::new();
+    let mut first = true;
+    for ep in targets.tls.iter() {
+        for hybrid in [false, true] {
+            if !first { std::thread::sleep(Duration::from_millis(cli.delay_ms)); }
+            first = false;
+            findings.push(scan(&mut dns, ep, cli.timeout * 1000, hybrid, roots.clone(), trust_error.clone()));
+        }
+    }
+    ssh_resolved_flow::render_findings(cli, findings)
+}
+
+fn scan(dns: &mut resolver::Resolver, ep: &endpoint::Endpoint, timeout_ms: u64, hybrid: bool, roots: Option<Vec<Vec<u8>>>, trust_error: Option<String>) -> report::Finding {
+    let label = endpoint::endpoint_label(ep);
+    let probe = if hybrid { "tls_hybrid" } else { "tls" };
+    match observe(dns, ep, timeout_ms, hybrid, roots) {
+        Ok((mut evidence, verify_error)) => {
+            let detail = match trust_error { Some(e) => format!("trust store unavailable: {}", e), None => format!("OpenSSL verification result: {}", verify_error) };
+            evidence.insert("certificate_trust_detail".into(), detail);
+            tls_finding::observed(label, hybrid, evidence)
+        }
+        Err(e) => report::Finding::unknown(label, probe, e),
+    }
+}
+
+fn observe(dns: &mut resolver::Resolver, ep: &endpoint::Endpoint, timeout_ms: u64, hybrid: bool, roots: Option<Vec<Vec<u8>>>) -> Result<(std::collections::BTreeMap<String, String>, i64), String> {
+    let start = Instant::now();
+    if timeout_ms == 0 { return Err("operation timed out".into()); }
+    let addresses = match ep.host.parse::<IpAddr>() {
+        Ok(ip) => vec![SocketAddr::new(ip, ep.port)],
+        Err(_) => match dns.resolve(ep.host.clone(), ep.port, start, timeout_ms) { Ok(v) => v, Err(e) => return Err(e) },
+    };
+    let stream = match tcp_deadline::connect_addresses(addresses, start, timeout_ms) { Ok(v) => v, Err(e) => return Err(e) };
+    if let Err(e) = stream.set_nonblocking(true) { return Err(format!("nonblocking: {}", e)); }
+    tls_observe_mac::observe(&stream, &ep.host, roots.as_ref(), hybrid, start, timeout_ms, "/opt/homebrew/opt/openssl/lib/libssl.4.dylib")
+}

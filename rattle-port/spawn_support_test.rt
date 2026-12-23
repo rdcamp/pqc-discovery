@@ -1,0 +1,17 @@
+// Local capability probe only; not a process runner.
+unsafe extern "C" {
+    fn posix_spawn(pid: *mut i32, path: *const u8, actions: *const u8, attr: *const u8, argv: *const *const u8, envp: *const *const u8) -> i32;
+    fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+}
+fn main() -> u8 {
+    let path = b"/usr/bin/true\0";
+    let argv = [path.as_ptr(), std::ptr::null()];
+    let envp = [std::ptr::null()];
+    let mut pid = 0;
+    let rc = unsafe { posix_spawn(&mut pid, path.as_ptr(), std::ptr::null(), std::ptr::null(), argv.as_ptr(), envp.as_ptr()) };
+    if rc != 0 || pid <= 0 { return 1; }
+    let mut status = -1;
+    let result = unsafe { waitpid(pid, &mut status, 0) };
+    if result != pid || status != 0 { return 2; }
+    0
+}

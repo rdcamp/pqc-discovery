@@ -1,0 +1,6 @@
+use std::ffi::CStr;
+fn main() -> u8 {
+    let p = b"hello\0".as_ptr() as *const i8;
+    let s = unsafe { CStr::from_ptr(p) };
+    if s.to_str().unwrap() == "hello" { 0 } else { 1 }
+}

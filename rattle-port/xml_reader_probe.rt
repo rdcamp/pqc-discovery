@@ -1,0 +1,55 @@
+// Synthetic libxml2 reader capability check. Not an Nmap parser.
+unsafe extern "C" {
+    fn dlopen(path: *const u8, mode: i32) -> *mut u8;
+    fn dlsym(handle: *mut u8, symbol: *const u8) -> *mut u8;
+    fn dlclose(handle: *mut u8) -> i32;
+    fn strlen(s: *const u8) -> usize;
+}
+fn copied(p: *const u8) -> String {
+    if p.is_null() { return String::new(); }
+    let bytes = unsafe { std::slice::from_raw_parts(p, strlen(p)) };
+    String::from_utf8_lossy(bytes).to_string()
+}
+fn main() -> u8 {
+    let h = unsafe { dlopen(b"/usr/lib/libxml2.2.dylib\0".as_ptr(), 1) };
+    if h.is_null() { return 1; }
+    let slots = [
+        unsafe { dlsym(h, b"xmlReaderForMemory\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderRead\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderNodeType\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderConstName\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderMoveToAttribute\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderConstValue\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlTextReaderMoveToElement\0".as_ptr()) },
+        unsafe { dlsym(h, b"xmlFreeTextReader\0".as_ptr()) },
+    ];
+    for p in slots { if p.is_null() { unsafe { dlclose(h); } return 2; } }
+    let make: unsafe extern "C" fn(*const u8, i32, *const u8, *const u8, i32) -> *mut u8 = unsafe { std::mem::transmute(slots[0]) };
+    let read: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(slots[1]) };
+    let kind: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(slots[2]) };
+    let name: unsafe extern "C" fn(*mut u8) -> *const u8 = unsafe { std::mem::transmute(slots[3]) };
+    let attr: unsafe extern "C" fn(*mut u8, *const u8) -> i32 = unsafe { std::mem::transmute(slots[4]) };
+    let value: unsafe extern "C" fn(*mut u8) -> *const u8 = unsafe { std::mem::transmute(slots[5]) };
+    let element: unsafe extern "C" fn(*mut u8) -> i32 = unsafe { std::mem::transmute(slots[6]) };
+    let free: unsafe extern "C" fn(*mut u8) = unsafe { std::mem::transmute(slots[7]) };
+    let xml = b"<nmaprun><host status='up'/></nmaprun>";
+    let reader = unsafe { make(xml.as_ptr(), xml.len() as i32, std::ptr::null(), std::ptr::null(), 2048) };
+    if reader.is_null() { unsafe { dlclose(h); } return 3; }
+    let mut found = false;
+    let mut result = 0;
+    loop {
+        let rc = unsafe { read(reader) };
+        if rc == 0 { break; }
+        if rc < 0 { result = 4; break; }
+        if unsafe { kind(reader) } == 1 && copied(unsafe { name(reader) }) == "host" {
+            if unsafe { attr(reader, b"status\0".as_ptr()) } == 1 {
+                found = copied(unsafe { value(reader) }) == "up";
+                unsafe { element(reader); }
+            }
+        }
+    }
+    unsafe { free(reader); dlclose(h); }
+    if result != 0 { return result; }
+    if !found { return 5; }
+    0
+}

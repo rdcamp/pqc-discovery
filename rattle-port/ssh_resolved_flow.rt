@@ -1,0 +1,35 @@
+// Experimental resolved SSH flow. Used by the experimental SSH-only CLI path.
+use crate::{cli_args_test, target_collect, target_set, ssh_scan_resolved_mac, resolver, report, cbom_generate_mac};
+use std::time::Duration;
+pub fn run(args: &[String]) -> Result<(String, u8), String> {
+    let cli = match cli_args_test::parse_args(args) { Ok(v) => v, Err(e) => return Err(e) };
+    if cli.local || cli.ca_file.is_some() { return Err("local inventory and CA options are not supported in this flow".into()); }
+    let targets = match target_collect::collect(&cli) { Ok(v) => v, Err(e) => return Err(e) };
+    run_collected(&cli, &targets)
+}
+pub fn run_collected(cli: &cli_args_test::Cli, targets: &target_set::TargetSet) -> Result<(String, u8), String> {
+    if cli.local || cli.ca_file.is_some() { return Err("local inventory and CA options are not supported in this flow".into()); }
+    if !targets.tls.is_empty() || targets.ssh.is_empty() { return Err("this flow requires SSH-only targets".into()); }
+    let findings = scan_findings(cli, targets);
+    render_findings(cli, findings)
+}
+
+pub fn scan_findings(cli: &cli_args_test::Cli, targets: &target_set::TargetSet) -> Vec<report::Finding> {
+    let mut dns = resolver::Resolver::new();
+    let mut findings = Vec::new();
+    let mut first = true;
+    for ep in targets.ssh.iter() {
+        if !first { std::thread::sleep(Duration::from_millis(cli.delay_ms)); }
+        first = false;
+        findings.push(ssh_scan_resolved_mac::scan(&mut dns, ep, cli.timeout * 1000));
+    }
+    findings
+}
+
+pub fn render_findings(cli: &cli_args_test::Cli, findings: Vec<report::Finding>) -> Result<(String, u8), String> {
+    let report = report::Report::new(findings);
+    let status = if cli.fail_on_high && report.fails_high_gate() { 1 } else { 0 };
+    let mut output = if cli.format == "text" { report.render_text() } else if cli.format == "json" { report.render_json() } else { match cbom_generate_mac::render(&report) { Ok(v) => v, Err(e) => return Err(e) } };
+    if cli.format != "text" { output.push('\n'); }
+    Ok((output, status))
+}
