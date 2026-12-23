@@ -36,3 +36,5 @@ use synthetic loopback servers and compare selected fields with the Rust
 client, excluding trust-detail text. A hosted run must pass before claiming
 CI success. This matrix is not peer authentication, broad parity, or a
 production-readiness or client-wide claim.
+
+Hosted run 51234315323 passed on 7a79547 for the three original fixtures and lockfile check. The workflow also runs `tls_deadline_test.sh`: success, silent and trickling peers, and zero timeout against the handshake helper on loopback. This does not establish end-to-end scan, DNS or connect deadline coverage; the new step needs a passing hosted run.
