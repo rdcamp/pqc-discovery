@@ -7,7 +7,7 @@ pub fn run_with_programs(args: &[String], os: &str, arch: &str, ssh: &str, opens
     let findings = inventory_collect_mac::collect_with_programs(os, arch, ssh, openssl, sshd, cli.timeout * 1000);
     let report = report::Report::new(findings);
     let status = if cli.fail_on_high && report.fails_high_gate() { 1 } else { 0 };
-    let mut output = if cli.format == "text" { report.render_text() } else if cli.format == "json" { report.render_json() } else { match cbom_generate_mac::render(&report) { Ok(value) => value, Err(e) => return Err(e) } };
+    let mut output = if cli.format == "text" { report.render_text_for_stdout() } else if cli.format == "json" { report.render_json() } else { match cbom_generate_mac::render(&report) { Ok(value) => value, Err(e) => return Err(e) } };
     if cli.format != "text" { output.push('\n'); }
     Ok((output, status))
 }
