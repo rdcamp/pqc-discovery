@@ -18,7 +18,7 @@ OpenSSL 4.1.1 `s_client` on the same hybrid loopback fixture independently repor
 ## Coverage and limits
 These results establish selected fixture behavior, not full Rust parity, platform coverage or a client-wide PQC assessment. No external endpoint or client inventory was probed. The diagnostic handshake can continue after verification errors and is not peer authentication. Revocation is not checked; unknown is not safe; a failed probe does not prove an algorithm unsupported. A negotiated hybrid key exchange does not make certificate authentication post-quantum.
 
-FFI ownership and ABI, failure paths, deadlines, trust-policy equivalence, diverse chains and real deployment conditions remain to be reviewed and tested. Mixed modes and MCP remain outside this pilot. Changes are local; review and cross-platform testing are needed before client use.
+FFI ownership and ABI, failure paths, deadlines, trust-policy equivalence, diverse chains and real deployment conditions remain to be reviewed and tested. Mixed modes and MCP remain outside this pilot. Changes are on the pilot branch; review and cross-platform testing are needed before client use.
 ## Automated fixture matrix
 
 `.github/workflows/rattle-tls-pilot.yml` is configured for pushes to
@@ -26,15 +26,13 @@ FFI ownership and ABI, failure paths, deadlines, trust-policy equivalence, diver
 branch. It uses GitHub-hosted macOS 15 ARM, provisions Rattle Mac 0.1.1
 from a pinned Homebrew tap and OpenSSL@4, and fetches locked Rust fixture
 dependencies. The first hosted run failed before tests due to a mistyped
-tap commit; the corrected pin matches the remote and local tap. A repaired
-hosted run must pass before claiming CI coverage.
+tap commit; the corrected pin matches the remote and local tap. Hosted run 51238991259 passed on commit 2632a3b.
 ``
 The job runs `tls_empty_roots_test.sh`, `tls_observe_diff_test.sh`, and
 `tls_observe_hybrid_diff_test.sh` separately, including their negative
 controls, and checks that the fixture lockfile did not change. The scripts
 use synthetic loopback servers and compare selected fields with the Rust
-client, excluding trust-detail text. A hosted run must pass before claiming
-CI success. This matrix is not peer authentication, broad parity, or a
+client, excluding trust-detail text. CI results apply to the tested commit.  This matrix is not peer authentication, broad parity, or a
 production-readiness or client-wide claim.
 
 Hosted run 51234315323 passed on 7a79547 for the three original fixtures and lockfile check. The workflow also runs `tls_deadline_test.sh`: success, silent and trickling peers, and zero timeout against the handshake helper on loopback. This does not establish end-to-end scan, DNS or connect deadline coverage; hosted run 51235881892 passed this step at 668fab2.
@@ -43,7 +41,7 @@ The workflow also runs `tls_unavailable_finding_test.sh`, covering missing, malf
 
 The workflow also runs `tcp_deadline_test.rt` and `tls_composed_test.sh`. Locally these passed for pre-resolved loopback connector cases and a composed synthetic TLS fixture covering identities, group selection and a stalled handshake. They do not establish DNS, pending TCP connect, production backend or end-to-end scanner coverage; hosted run 51235881892 passed these steps at 668fab2.
 
-The workflow also runs `tls_cli_identity_test.sh`: with a synthetic X25519MLKEM768 loopback server and its CA selected, the CLI reports observed TLS and hybrid findings as trusted for matching localhost and untrusted for an IP mismatch. Both cases passed locally; this new step still needs a passing hosted run. It does not establish general certificate-policy or platform coverage.
+The workflow also runs `tls_cli_identity_test.sh`: with a synthetic X25519MLKEM768 loopback server and its CA selected, the CLI reports observed TLS and hybrid findings as trusted for matching localhost and untrusted for an IP mismatch. Both cases passed locally; hosted run 51238991259 passed this step on 2632a3b. It does not establish general certificate-policy or platform coverage.
 
 ## Controlled loopback comparison and trust-store diagnostics
 
@@ -55,4 +53,4 @@ To repeat this narrow comparison from the repository root, run `sh rattle-port/t
 
 A separate synthetic self-signed localhost certificate expired on 2021-01-01. OpenSSL verify returned error 10; Rattle reported untrusted with that result and the same not-after date. testssl reported hostname OK, an expired chain and a CRITICAL expiration status. This is one additional case, not a broad coverage or speed benchmark.
 
-The CLI regression now also checks an expired self-signed localhost fixture with the hybrid group. Both TLS findings report untrusted with OpenSSL result 10 and the known 2021-01-01 not-after. It passed locally and is included in the pilot workflow.
+The CLI regression now also checks an expired self-signed localhost fixture with the hybrid group. Both TLS findings report untrusted with OpenSSL result 10 and the known 2021-01-01 not-after. It passed locally and in the CLI identity step of hosted run 51239967562 on 6c2674d.
