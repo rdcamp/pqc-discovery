@@ -1,0 +1,46 @@
+name: Rattle TLS pilot fixtures
+
+on:
+  push:
+    branches: [tls-pilot-validation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tls-fixtures:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check runner
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(brew --prefix)" = /opt/homebrew
+      - name: Install test dependencies
+        run: |
+          brew update
+          brew tap saadfikri/tap
+          git -C "$(brew --repo saadfikri/tap)" fetch --no-tags origin f0a35d6b71cc856788198e97d18b567939cdc19f
+          git -C "$(brew --repo saadfikri/tap)" checkout --detach f0a35d6b71cc856788198e97d18b567939cdc19f
+          brew install saadfikri/tap/rattle-mac openssl@4
+          test "$(rattle-mac version)" = "rattle-mac 0.1.1"
+          test -r /opt/homebrew/opt/openssl/lib/libcrypto.4.dylib
+          test -r /opt/homebrew/opt/openssl/lib/libssl.4.dylib
+          /opt/homebrew/opt/openssl/bin/openssl version
+          cargo --version
+      - name: Fetch locked Rust fixture dependencies
+        run: cargo fetch --locked --manifest-path rattle-port/rust-fixture/Cargo.toml
+      - name: Empty and unavailable roots
+        run: sh rattle-port/tls_empty_roots_test.sh
+      - name: Classical TLS differential matrix
+        run: sh rattle-port/tls_observe_diff_test.sh
+      - name: Hybrid TLS differential matrix
+        run: sh rattle-port/tls_observe_hybrid_diff_test.sh
+      - name: Verify fixture lockfile
+        run: git diff --exit-code -- rattle-port/rust-fixture/Cargo.lock

@@ -19,3 +19,19 @@ OpenSSL 4.1.1 `s_client` on the same hybrid loopback fixture independently repor
 These results establish selected fixture behavior, not full Rust parity, platform coverage or a client-wide PQC assessment. No external endpoint or client inventory was probed. The diagnostic handshake can continue after verification errors and is not peer authentication. Revocation is not checked; unknown is not safe; a failed probe does not prove an algorithm unsupported. A negotiated hybrid key exchange does not make certificate authentication post-quantum.
 
 FFI ownership and ABI, failure paths, deadlines, trust-policy equivalence, diverse chains and real deployment conditions remain to be reviewed and tested. Mixed modes and MCP remain outside this pilot. Changes are local; review and cross-platform testing are needed before client use.
+## Automated fixture matrix
+
+`.github/workflows/rattle-tls-pilot.yml` is configured for pushes to
+`tls-pilot-validation` and manual dispatch when the workflow is present on
+the default branch. It uses a GitHub-hosted macOS 15 ARM runner, Rattle Mac
+0.1.1 from a pinned Homebrew tap revision, Homebrew OpenSSL@4, and locked
+Rust fixture dependencies. It checks for the OpenSSL 4 dylibs used by the
+prototype and fails if prerequisites are unavailable.
+
+The job runs `tls_empty_roots_test.sh`, `tls_observe_diff_test.sh`, and
+`tls_observe_hybrid_diff_test.sh` separately, including their negative
+controls, and checks that the fixture lockfile did not change. The scripts
+use synthetic loopback servers and compare selected fields with the Rust
+client, excluding trust-detail text. A hosted run must pass before claiming
+CI success. This matrix is not peer authentication, broad parity, or a
+production-readiness or client-wide claim.
